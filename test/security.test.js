@@ -337,6 +337,13 @@ describe('Integrity of the count', () => {
     await e.api('PATCH', `/rounds/${id}`, { status: 'open' }, e.sup);
     assert.deepEqual((await e.api('GET', '/public')).data.rounds, [], 'partial counts never reach the public screen');
     await remove(id);
+    // Same when an empty closed round goes back to "not opened".
+    const empty = await e.openRound();
+    await close(empty);
+    await e.api('PATCH', `/rounds/${empty}`, { published: true }, e.sup);
+    await e.api('PATCH', `/rounds/${empty}`, { status: 'draft' }, e.sup);
+    assert.deepEqual((await e.api('GET', '/public')).data.rounds, []);
+    await e.api('DELETE', `/rounds/${empty}`, undefined, e.sup);
   });
 
   test('X19 a closed round only changes through a recorded reopening', async () => {

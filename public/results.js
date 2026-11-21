@@ -1,4 +1,5 @@
 'use strict';
+SHOW_OFFLINE = false;
 let last = '';
 async function load() {
   try {

@@ -25,7 +25,10 @@ const getToken = () => { try { return localStorage.getItem(TOKEN_KEY); } catch {
 const setToken = (t) => { try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch {} };
 
 // A warning that stays on screen while the server cannot be reached.
+// The public screen keeps its last results and shows no technical message.
+let SHOW_OFFLINE = true;
 function setOnline(online) {
+  if (!SHOW_OFFLINE) return;
   let bar = $('#offline');
   if (online && !bar) return;
   if (!bar) {

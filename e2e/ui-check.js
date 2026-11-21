@@ -911,6 +911,65 @@ const PREFIX = { [A]: 'احم', [B]: 'محم', [C]: 'فاط', [D]: 'يوس', [E]
     await sup.waitFor(`document.querySelector('#app').textContent.includes('سجل التغييرات') && document.querySelector('#app').textContent.includes('قبول طلب حذف الورقة') && document.querySelector('#app').textContent.includes('رفض طلب حذف الورقة')`, 'history lines', 6000);
     await tab('rounds');
   }, [sup]);
+  const NET = 'جولة الاتصال';
+  await check('K1', 'Answer lost after saving: red bar, and saving again counts the paper once', async () => {
+    await sup.ev(`(async () => {
+      const open = state.rounds.find((r) => r.status === 'open');
+      if (open) await api('PATCH', '/rounds/' + open.id, { status: 'closed' });
+      const ids = state.people.filter((p) => p.isMember).slice(0, 2).map((p) => p.id);
+      const r = await api('POST', '/rounds', { kind: 'custom', title: ${JSON.stringify(NET)}, mode: 'list', candidates: ids, min: 1, max: 1, seats: 1, threshold: 'none' });
+      await api('PATCH', '/rounds/' + r.id, { status: 'open' });
+      await refresh(true);
+      return true;
+    })()`);
+    await t1.waitFor(`document.querySelector('#app h2') && document.querySelector('#app h2').textContent.includes(${JSON.stringify(NET)})`, 'round on the team page', 9000);
+    await t1.ev(`(() => {
+      const real = window.fetch;
+      window.fetch = async (u, o) => {
+        if (o && o.method === 'POST' && String(u).includes('/ballots')) { window.fetch = real; await real(u, o); throw new TypeError('lost'); }
+        return real(u, o);
+      };
+      document.activeElement.blur();
+      return true;
+    })()`);
+    await t1.keys(['1']);
+    await t1.waitFor(`!!document.querySelector('.cand.on')`, 'candidate selected');
+    await t1.press('Enter');
+    await t1.errToast('لم يتأكد حفظ الورقة');
+    assert(await t1.ev(`!!document.querySelector('#offline') && !document.querySelector('#offline').hidden`), 'no connection bar');
+    assert(await t1.ev(`!!document.querySelector('.cand.on')`), 'paper was cleared');
+    await t1.press('Enter');
+    await t1.toast('تم حفظ الورقة');
+    await t1.waitFor(`document.querySelector('#offline').hidden`, 'bar gone');
+    await waitCard(NET, 'الأوراق الصحيحة: 1');
+    await sleep(3200);
+    assert((await cardText(NET)).includes('الأوراق الصحيحة: 1'), 'counted twice');
+  }, [sup, t1]);
+  await check('K2', 'No publishing while open; a closed round offers no paper deletion', async () => {
+    assert(!(await cardText(NET)).includes('نشر النتيجة للعموم'), 'publish offered on an open round');
+    await clickInCard(NET, 'إغلاق الإدخال');
+    await waitCard(NET, 'نشر النتيجة للعموم');
+    await clickInCard(NET, 'الأوراق');
+    await sup.waitFor(`!!document.querySelector('dialog[open]') && document.querySelector('dialog[open]').textContent.includes('أعد فتح الإدخال')`, 'closed-round note');
+    assert(await sup.ev(`!document.querySelector('dialog[open] button.danger')`), 'delete offered on a closed round');
+    await sup.click('button', 'إغلاق');
+    await sup.waitFor(`!document.querySelector('dialog[open]')`, 'closed');
+  }, [sup]);
+  await check('K3', 'History shows the integrity check and the fingerprint', async () => {
+    await tab('history');
+    await sup.waitFor(`document.querySelector('#app').textContent.includes('فحص السلامة') && document.querySelector('#app').textContent.includes('بصمة السجل')`, 'integrity line', 6000);
+    await tab('rounds');
+  }, [sup]);
+  await check('K4', 'Supervisor log out really ends the login on the server', async () => {
+    const old = await sup.ev(`localStorage.getItem('tok_admin')`);
+    await sup.click('#logout');
+    await sup.waitFor(`!!document.querySelector('form.login')`, 'login form');
+    const status = await sup.ev(`fetch('/api/admin/state', { headers: { 'x-token': ${JSON.stringify(old)} } }).then((r) => r.status)`);
+    assert(status === 401, 'old login still works: ' + status);
+    await sup.fill('input[type=password]', 'super1');
+    await sup.click('button', 'دخول');
+    await sup.waitFor(`!document.querySelector('#tabs').hidden`, 'back in');
+  }, [sup]);
   await check('P1', 'Public page links lead to the team and supervisor pages', async () => {
     const l = await pub.ev(`[...document.querySelectorAll('header a')].map((a) => a.getAttribute('href'))`);
     assert(JSON.stringify(l) === JSON.stringify(['/team', '/admin']), JSON.stringify(l));

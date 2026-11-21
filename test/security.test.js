@@ -111,6 +111,25 @@ describe('Attacks from the network', () => {
     assert.equal(own.status, 200, 'the app itself still works');
   });
 
+  test('X02b behind a proxy, only the declared public address is accepted', async () => {
+    const dir = tmp();
+    const srv = await startServer(dir, { ALLOWED_ORIGINS: 'https://vote.example', TRUST_PROXY: '1', LOGIN_MAX_TRIES: '2', LOGIN_BLOCK_MS: '60000' });
+    const call = (body, headers) => raw(srv.port, { method: 'POST', path: '/api/login', body, headers });
+    try {
+      await raw(srv.port, { method: 'POST', path: '/api/setup', body: { supervisorCode: CODE } });
+      assert.equal((await call({ role: 'supervisor', code: CODE }, { Origin: 'https://vote.example' })).status, 200);
+      assert.equal((await call({ role: 'supervisor', code: CODE }, { Origin: 'https://evil.example' })).status, 403);
+      // Wrong codes are limited per real device, not per proxy.
+      for (let i = 0; i < 2; i++) await call({ role: 'supervisor', code: 'wrong' + i }, { 'X-Forwarded-For': '10.0.0.1' });
+      assert.equal((await call({ role: 'supervisor', code: CODE }, { 'X-Forwarded-For': '10.0.0.1' })).status, 429);
+      assert.equal((await call({ role: 'supervisor', code: CODE }, { 'X-Forwarded-For': '10.0.0.2' })).status, 200);
+      assert.equal((await call({ role: 'supervisor', code: CODE }, { 'X-Forwarded-For': '10.0.0.1, 10.0.0.3' })).status, 200, 'the last hop is the one that counts');
+    } finally {
+      await srv.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('X03 every response carries the security headers', async () => {
     for (const p of ['/', '/admin', '/api/public', '/nothing']) {
       const { headers } = await raw(e.srv.port, { path: p });
@@ -332,6 +351,27 @@ describe('Integrity of the count', () => {
     await remove(id);
   });
 
+  test('X19b a round cannot open with candidates no longer retained', async () => {
+    const nom = await e.openRound({ kind: 'nomination', title: 'ترشيح', mode: 'open', min: 1, max: 3, seats: 2, threshold: 'none' });
+    for (const choices of [[1, 2], [1, 2], [3]]) await e.api('POST', '/ballots', { roundId: nom, choices }, e.team1);
+    await close(nom);
+    const pres = (await e.api('POST', '/rounds', { kind: 'president', title: 'تصويت', mode: 'list', candidates: [1, 2], min: 1, max: 1, seats: 1, threshold: 'absolute' }, e.sup)).data;
+    assert.equal(pres.candidates.length, 2);
+    // The nomination is reopened and now retains 1 and 3 instead.
+    await e.api('PATCH', `/rounds/${nom}`, { status: 'open' }, e.sup);
+    const last = (await e.api('GET', `/rounds/${nom}/ballots`, undefined, e.sup)).data.find((b) => b.choices.includes(2));
+    await e.api('DELETE', `/ballots/${last.id}`, undefined, e.sup);
+    const second = (await e.api('GET', `/rounds/${nom}/ballots`, undefined, e.sup)).data.find((b) => b.choices.includes(2));
+    await e.api('DELETE', `/ballots/${second.id}`, undefined, e.sup);
+    for (const choices of [[1, 3], [1, 3]]) await e.api('POST', '/ballots', { roundId: nom, choices }, e.team1);
+    await close(nom);
+    const refused = await e.api('PATCH', `/rounds/${pres.id}`, { status: 'open' }, e.sup);
+    assert.equal(refused.status, 400);
+    assert.match(refused.data.error, /لم يعودوا من المحتفظ بهم/);
+    await e.api('DELETE', `/rounds/${pres.id}`, undefined, e.sup);
+    await e.api('DELETE', `/rounds/${nom}`, undefined, e.sup);
+  });
+
   test('X20 a later member change that alters a closed result is flagged', async () => {
     const id = await e.openRound({ kind: 'custom', title: 'حرة', mode: 'open', min: 1, max: 3, seats: 1, threshold: 'none' });
     await e.api('POST', '/ballots', { roundId: id, choices: [1] }, e.team1);
@@ -353,6 +393,14 @@ describe('Integrity of the count', () => {
     assert.equal((await e.api('POST', '/people', { name: 'علي كريم' }, e.team1)).data.id, made.id, 'Persian ya and kaf');
     const clean = (await e.api('POST', '/people', { name: 'اسم\u202E جديد\u200F' }, e.sup)).data;
     assert.equal(clean.name, 'اسم جديد');
+  });
+
+  test('X21b an oversized name refuses the whole list and adds nothing', async () => {
+    const before = (await e.state()).people.length;
+    const r = await e.api('POST', '/people/import', { text: `اسم صالح\n${'ا'.repeat(81)}` }, e.sup);
+    assert.equal(r.status, 400);
+    assert.match(r.data.error, /لم تتم إضافة أي اسم/);
+    assert.equal((await e.state()).people.length, before);
   });
 
   test('X22 deleting a round with papers keeps a copy of the data first', async () => {
@@ -451,6 +499,29 @@ describe('Saved data', () => {
       assert.equal(report.history.brokenAt, 1);
       assert.deepEqual(report.rounds.map((r) => r.ok), [false]);
       assert.match(srv.log(), /history was altered/);
+    } finally {
+      await srv.stop();
+      fs.rmSync(e.dir, { recursive: true, force: true });
+    }
+  });
+
+  test('X27b a merge does not hide a change made outside the app', async () => {
+    const e = await prepared();
+    let srv = e.srv;
+    const api = (method, p, body, token) => raw(srv.port, { method, path: '/api' + p, body, token });
+    try {
+      const id = await e.openRound({ kind: 'custom', title: 'حرة', mode: 'open', min: 1, max: 3, seats: 3, threshold: 'none' });
+      const z = (await e.api('POST', '/people', { name: 'كتابة ثانية' }, e.sup)).data;
+      await e.api('POST', '/ballots', { roundId: id, choices: [2] }, e.team1);
+      await e.api('PATCH', `/rounds/${id}`, { status: 'closed' }, e.sup);
+      await srv.stop();
+      const file = path.join(e.dir, 'vote.json');
+      const db = JSON.parse(fs.readFileSync(file, 'utf8'));
+      db.ballots[0].choices = [3];
+      fs.writeFileSync(file, JSON.stringify(db));
+      srv = await startServer(e.dir);
+      await api('POST', '/people/merge', { from: z.id, to: 1 }, e.sup);
+      assert.deepEqual((await api('GET', '/audit', undefined, e.sup)).data.rounds.map((r) => r.ok), [false]);
     } finally {
       await srv.stop();
       fs.rmSync(e.dir, { recursive: true, force: true });

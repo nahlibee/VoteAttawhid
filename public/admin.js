@@ -26,6 +26,7 @@ const act = async (fn, okMsg) => {
 };
 
 // Cancelled papers now only appear for a team after a merge (or in older data).
+const num = (input) => (input.value.trim() === '' ? '' : Number(input.value));
 const paperCount = (valid, cancelled) => `${valid} صحيحة` + (cancelled ? `، ${cancelled} ملغاة` : '');
 
 // ---------- login / first setup ----------
@@ -150,7 +151,7 @@ function renderRounds() {
           h('div', {}, `العدد المقرر حضورهم: ${s.expected} ← الأغلبية المطلقة: ${s.absolute}`),
           h('form', { class: 'row', onsubmit: (e) => {
             e.preventDefault();
-            act(() => api('PUT', '/settings', { present: Number(e.target.elements.present.value) }), 'تم تحديث عدد الحاضرين: يطبق على الجولات غير المغلقة');
+            act(() => api('PUT', '/settings', { present: num(e.target.elements.present) }), 'تم تحديث عدد الحاضرين: يطبق على الجولات غير المغلقة');
           } },
             h('label', { style: 'margin:0' }, 'عدد الحاضرين الآن:'),
             h('input', { type: 'number', name: 'present', min: 0, value: s.present }),
@@ -221,7 +222,7 @@ function roundCard(r) {
       `${r.mode === 'open' ? 'ترشيح حر من اللائحة' : `${r.candidates.length} مرشحين`} · كل ورقة: ${r.min === r.max ? r.min : `${r.min} إلى ${r.max}`} · المقاعد: ${r.seats} · ${THRESHOLDS[r.threshold]}`),
     h('div', { class: 'row noprint', style: 'margin-bottom:10px' },
       h('label', { style: 'margin:0' }, 'أوراق ملغاة يضيفها المشرف:'), voidInput,
-      h('button', { class: 'small', onclick: () => patch({ void: Number(voidInput.value) }, 'تم الحفظ') }, 'حفظ'),
+      h('button', { class: 'small', onclick: () => patch({ void: num(voidInput) }, 'تم الحفظ') }, 'حفظ'),
       teams && h('span', { class: 'muted' }, teams),
       h('span', { class: 'muted' }, `مجموع الملغاة: ${res.void}` + (res.voidTeams ? ` (من الأوراق المدخلة: ${res.voidTeams}، المشرف: ${res.voidManual})` : ''))),
     res.rows.some((x) => x.pending && x.votes) && h('div', { class: 'verdict warn' },
@@ -283,7 +284,7 @@ function roundDialog(existing, preset) {
 
   const form = h('form', { onsubmit: (e) => {
     e.preventDefault();
-    const config = { kind: kind.value, title: title.value, mode, candidates: cands, min: Number(min.value), max: Number(max.value), seats: Number(seats.value), threshold: threshold.value };
+    const config = { kind: kind.value, title: title.value, mode, candidates: cands, min: num(min), max: num(max), seats: num(seats), threshold: threshold.value };
     act(async () => {
       if (existing) await api('PATCH', '/rounds/' + existing.id, { config }); else await api('POST', '/rounds', config);
       dlg.close();
@@ -458,7 +459,7 @@ function renderSettings() {
   app.replaceChildren(
     h('form', { class: 'card', onsubmit: (e) => {
       e.preventDefault();
-      act(() => api('PUT', '/settings', { expected: Number(expected.value), present: Number(present.value) }), 'تم الحفظ');
+      act(() => api('PUT', '/settings', { expected: num(expected), present: num(present) }), 'تم الحفظ');
     } },
       h('h2', {}, 'أعداد الجمع العام'),
       h('div', { class: 'field' }, h('label', {}, 'العدد المقرر حضورهم في الجمع العام (تحسب منه الأغلبية المطلقة)'), expected),

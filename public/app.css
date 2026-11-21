@@ -50,7 +50,7 @@ button.big { padding: 12px 28px; font-size: 1.1rem; }
 .badge.closed { background: #e6eaee; color: var(--ink); }
 
 /* tabs */
-.tabs { display: flex; gap: 6px; margin-bottom: 16px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
 .tabs button { border-radius: 99px; }
 .tabs button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
 
@@ -106,10 +106,14 @@ tr.nonmember td { color: var(--muted); }
 dialog { border: 0; border-radius: 12px; padding: 20px; width: min(640px, 94vw); box-shadow: 0 20px 60px rgba(0,0,0,.3); }
 dialog::backdrop { background: rgba(0,0,0,.4); }
 .card.alert { border: 2px solid #d99a1c; background: var(--warn-bg); }
+#offline { position: sticky; top: 0; z-index: 90; background: var(--err); color: #fff; font-weight: 700; text-align: center; padding: 8px 16px; }
 .login { max-width: 420px; margin: 8vh auto; }
 
+.printonly { display: none; }
+
 @media print {
-  header.top, .tabs, .noprint, button, #toast { display: none !important; }
+  .printonly { display: block; margin-top: 24px; border-top: 1px solid #999; padding-top: 8px; font-size: .8rem; }
+  header.top, .tabs, .noprint, button, #toast, #offline { display: none !important; }
   body { background: #fff; }
   .card { border: 0; padding: 0; break-inside: avoid; }
   .scroll { max-height: none; overflow: visible; }

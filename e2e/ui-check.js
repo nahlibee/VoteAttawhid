@@ -72,6 +72,7 @@ class Bidi {
       window.__log = []; window.__confirmNext = []; window.__promptNext = []; window.__errors = [];
       window.addEventListener('error', (e) => __errors.push(e.message));
       window.addEventListener('unhandledrejection', (e) => __errors.push(String(e.reason)));
+      document.addEventListener('securitypolicyviolation', (e) => __errors.push('CSP blocked: ' + e.violatedDirective + ' ' + e.blockedURI));
       window.confirm = (m) => { __log.push('confirm:' + m); return __confirmNext.length ? __confirmNext.shift() : true; };
       window.prompt = (m, d) => { __log.push('prompt:' + m); return __promptNext.length ? __promptNext.shift() : d; };
       window.print = () => __log.push('print');
@@ -240,7 +241,7 @@ const PREFIX = { [A]: 'احم', [B]: 'محم', [C]: 'فاط', [D]: 'يوس', [E]
   await check('M02', 'Setup refuses a 3-character supervisor code', async () => {
     await sup.fill('input[type=password]', 'abc');
     await sup.click('button', 'حفظ ودخول');
-    await sup.errToast('4 رموز');
+    await sup.errToast('6 رموز');
     assert(await sup.ev(`!!document.querySelector('form.login')`), 'left the form');
   }, [sup]);
   await check('M01', 'First setup with both codes opens the supervisor page', async () => {

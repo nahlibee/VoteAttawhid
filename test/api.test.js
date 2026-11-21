@@ -197,8 +197,10 @@ describe('API', () => {
   });
 
   test('A10 settings: the supervisor code can be changed, a short one refused', async () => {
-    assert.equal((await api('PUT', '/settings', { supervisorCode: 'abc' }, sup)).status, 400);
-    assert.equal((await api('PUT', '/settings', { supervisorCode: 'super2' }, sup)).status, 200);
+    assert.equal((await api('PUT', '/settings', { supervisorCode: 'abc', currentCode: 'super1' }, sup)).status, 400);
+    assert.equal((await api('PUT', '/settings', { supervisorCode: 'super2' }, sup)).status, 403, 'the current code is required');
+    assert.equal((await api('PUT', '/settings', { supervisorCode: 'super2', currentCode: 'wrong1' }, sup)).status, 403);
+    assert.equal((await api('PUT', '/settings', { supervisorCode: 'super2', currentCode: 'super1' }, sup)).status, 200);
     assert.equal((await api('POST', '/login', { role: 'supervisor', code: 'super1' })).status, 401);
     assert.equal((await api('POST', '/login', { role: 'supervisor', code: 'super2' })).status, 200);
     assert.equal((await api('GET', '/team/state', undefined, team1)).status, 200, 'teams already logged in stay logged in');
@@ -643,7 +645,9 @@ describe('API', () => {
   });
 
   test('A36 published list round shows every candidate with the result', async () => {
-    await api('PATCH', `/rounds/${presId}`, { published: true }, sup);
+    assert.equal((await api('PATCH', `/rounds/${presId}`, { published: true }, sup)).status, 400, 'not while the round is open');
+    await api('PATCH', `/rounds/${presId}`, { status: 'closed' }, sup);
+    assert.equal((await api('PATCH', `/rounds/${presId}`, { published: true }, sup)).status, 200);
     const pub = (await api('GET', '/public')).data.rounds.find((r) => r.id === presId);
     assert.equal(pub.results.rows.length, 5);
     assert.equal(pub.results.rows[0].status, 'elected');
@@ -929,8 +933,10 @@ describe('Rules added after the logic review', () => {
     await api('DELETE', `/ballots/${b.id}`, undefined, team);
     await api('DELETE', `/ballots/${b.id}`, undefined, sup);
     await api('PATCH', `/rounds/${id}`, { void: 3 }, sup);
-    await api('PATCH', `/rounds/${id}`, { void: 5, published: true }, sup);
+    await api('PATCH', `/rounds/${id}`, { void: 5 }, sup);
     await api('PUT', '/settings', { expected: 100, present: 90 }, sup);
+    await api('PATCH', `/rounds/${id}`, { status: 'closed' }, sup);
+    await api('PATCH', `/rounds/${id}`, { published: true }, sup);
     await api('POST', `/teams/1/code`, undefined, sup);
     team = (await api('POST', '/login', { role: 'team', code: (await state()).teams[0].code })).data.token;
     await finish(id);

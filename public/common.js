@@ -24,12 +24,32 @@ let TOKEN_KEY = 'tok';
 const getToken = () => { try { return localStorage.getItem(TOKEN_KEY); } catch { return null; } };
 const setToken = (t) => { try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch {} };
 
+// A warning that stays on screen while the server cannot be reached.
+function setOnline(online) {
+  let bar = $('#offline');
+  if (online && !bar) return;
+  if (!bar) {
+    bar = h('div', { id: 'offline', role: 'alert', hidden: true }, 'انقطع الاتصال بالخادم. لا تعتبر أي ورقة محفوظة حتى يعود الاتصال.');
+    document.body.prepend(bar);
+  }
+  bar.hidden = online;
+}
+
 async function api(method, path, body) {
-  const res = await fetch('/api' + path, {
-    method,
-    headers: { 'Content-Type': 'application/json', 'x-token': getToken() || '' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let res;
+  try {
+    res = await fetch('/api' + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'x-token': getToken() || '' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    setOnline(false);
+    const err = new Error('تعذر الاتصال بالخادم. تحقق من الشبكة ثم أعد المحاولة.');
+    err.offline = true;
+    throw err;
+  }
+  setOnline(true);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(data.error || 'خطأ في الاتصال');
@@ -41,18 +61,29 @@ async function api(method, path, body) {
 
 function toast(msg, kind = 'ok') {
   let box = $('#toast');
-  if (!box) { box = h('div', { id: 'toast' }); document.body.append(box); }
+  if (!box) { box = h('div', { id: 'toast', role: 'status', 'aria-live': 'polite' }); document.body.append(box); }
   box.textContent = msg;
   box.className = 'show ' + kind;
   clearTimeout(toast.t);
   toast.t = setTimeout(() => { box.className = ''; }, kind === 'err' ? 5000 : 2200);
 }
 
+// Same rule as lib/results.js (a test keeps the two identical).
+const INVISIBLE = /[\u0000-\u0008\u000E-\u001F\u007F-\u009F\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+
 function norm(s) {
   return String(s)
+    .replace(INVISIBLE, '')
     .replace(/[ً-ٰٟـ]/g, '')
-    .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
-    .replace(/\s+/g, ' ').trim().toLowerCase();
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/[ىی]/g, 'ي')
+    .replace(/ک/g, 'ك')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
 }
 
 // People whose name contains a word starting with every typed word.

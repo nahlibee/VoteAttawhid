@@ -154,11 +154,12 @@ test('F23 run-off never proposes a next round by itself', () => {
 
 // ---------- page scripts ----------
 test('F24 the script of every page is valid JavaScript', () => {
-  for (const page of ['admin', 'team', 'index']) {
+  for (const [page, script] of [['admin', 'admin.js'], ['team', 'team.js'], ['index', 'results.js']]) {
     const html = fs.readFileSync(path.join(__dirname, `../public/${page}.html`), 'utf8');
-    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-    assert.ok(scripts.length, `${page}.html has its script`);
-    for (const [, code] of scripts) assert.doesNotThrow(() => new vm.Script(code, { filename: `${page}.html` }), `${page}.html`);
+    assert.ok(html.includes(`<script src="/${script}"></script>`), `${page}.html loads its script`);
+    assert.doesNotMatch(html, /<script>|\son[a-z]+=/, `${page}.html has no inline code, which the security policy would block`);
+    const code = fs.readFileSync(path.join(__dirname, `../public/${script}`), 'utf8');
+    assert.doesNotThrow(() => new vm.Script(code, { filename: script }), script);
   }
 });
 

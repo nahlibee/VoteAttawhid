@@ -18,9 +18,11 @@ The terminal prints the addresses to open. Three pages:
 | `/team` | Counting teams | Fast entry of voting papers |
 | `/` | Everyone (projector) | Results the supervisor has published |
 
-The first visit to `/admin` asks you to choose the supervisor code. The supervisor then creates the counting teams, and each team gets its own code.
+The first visit to `/admin` asks you to choose the supervisor code (at least 6 characters). Do this on the laptop running the app; from another device it also asks for the key shown in the app's terminal. The supervisor then creates the counting teams, and each team gets its own code.
 
-All data is saved in `data/vote.json` after every action. A backup copy is made each time the server starts.
+All data is saved in `data/vote.json` after every action. A backup copy is made when the server starts with changed data, and before a round with papers is deleted. To keep a live second copy on a USB key, start with `BACKUP_DIR=/path/to/key ./start.sh`.
+
+**Read [docs/SECURITY.md](docs/SECURITY.md) before the event:** it has the checklist for the day. The code structure is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## On the day
 
@@ -52,8 +54,13 @@ All data is saved in `data/vote.json` after every action. A backup copy is made 
 - If a device fails or a code leaks, «رمز جديد» replaces the code and frees the team, so it can log in from another device. A team with no papers can be deleted.
 - A rejected name is removed from its papers. A paper left with too few names counts as cancelled, unless the name is accepted later.
 - Only one round can be open at a time, so a team cannot enter a paper in the wrong round.
-- After 5 wrong team codes, a device must wait 1 minute before trying again.
-- The **السجل** tab keeps the history of every change (papers deleted, cancelled counts, rounds, names, teams, logins) with its time and author. It cannot be edited from the app.
+- After 5 wrong codes (team or supervisor), a device must wait 1 minute before trying again. Too many wrong team codes across all devices also pause new team logins for a minute. Teams already logged in are not affected.
+- A result can be published only once its round is closed. Reopening a round hides its published result.
+- Papers of a closed round cannot be deleted. Reopen the round first: this is recorded in the history.
+- If a later decision on a name changes the outcome of a closed round, the supervisor is warned and the history records it.
+- A paper sent again after a connection failure is counted once. A red bar shows when the server cannot be reached.
+- Logins last 24 hours. Changing the supervisor code requires the current one and ends the other supervisor logins.
+- The **السجل** tab keeps the history of every change (papers deleted, cancelled counts, rounds, names, teams, logins) with its time and author. It cannot be edited from the app, and it reports any change made to the saved file outside the app. Printed results carry its fingerprint.
 - The approval of the two vice-presidents is counted on the podium and is not in the app.
 
 ### Entry shortcuts for the teams
@@ -83,7 +90,7 @@ All data is saved in `data/vote.json` after every action. A backup copy is made 
 ./make-cert.sh
 ```
 
-creates a certificate for the laptop's current addresses in `certs/`; the app then answers in HTTPS and redirects `http://` to it. Run it again when the laptop changes network. Other devices show a warning until `certs/ca.pem` is imported in their browser.
+creates a certificate for the laptop's current addresses in `certs/`; the app then answers in HTTPS and redirects `http://` to it. Run it again when the laptop changes network: the app warns at start if the certificate does not cover its address. Other devices show a warning until `certs/ca.pem` is imported in their browser. A certificate authority created by this version can only vouch for local network addresses. To get this on an existing setup, delete `certs/ca.pem` and `certs/ca-key.pem`, run the script again, and import the new `ca.pem` on each device.
 
 `./start.sh` starts the app, opens the firewall port (firewalld) while it runs, closes it on exit, and keeps the laptop awake.
 

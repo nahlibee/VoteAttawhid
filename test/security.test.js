@@ -11,7 +11,9 @@ const path = require('path');
 const http = require('http');
 const net = require('net');
 const vm = require('vm');
+const { execFileSync } = require('child_process');
 const results = require('../lib/results');
+const { certificateWarnings } = require('../lib/http');
 
 const ROOT = path.join(__dirname, '..');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'vote-sec-'));
@@ -547,6 +549,78 @@ describe('Saved data', () => {
       assert.deepEqual(report.rounds.map((r) => r.ok), [true]);
       assert.equal(report.history.ok, true);
     } finally { await e.done(); }
+  });
+});
+
+describe('Event safeguards', () => {
+  const until = async (fn, ms = 4000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (await fn()) return true;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    return false;
+  };
+
+  test('X31 a second copy follows every change and a failure never stops the count', async () => {
+    const mirror = tmp();
+    const e = await prepared({ BACKUP_DIR: mirror });
+    const file = path.join(mirror, 'vote.mirror.json');
+    const copied = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+    try {
+      const id = await e.openRound();
+      await e.api('POST', '/ballots', { roundId: id, choices: [1] }, e.team1);
+      assert.ok(await until(() => copied()?.ballots.length === 1), 'paper reached the second copy');
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      assert.equal((await e.state()).mirror.enabled, true);
+      assert.ok(await until(async () => (await e.state()).mirror.ok === true));
+
+      // The key is pulled out in the middle of the count.
+      fs.rmSync(mirror, { recursive: true, force: true });
+      const r = await e.api('POST', '/ballots', { roundId: id, choices: [2] }, e.team1);
+      assert.equal(r.status, 200, 'the paper is still saved');
+      assert.ok(await until(async () => (await e.state()).mirror.ok === false), 'the supervisor is told');
+      assert.ok(!fs.existsSync(mirror), 'a missing key is not replaced by a local folder');
+
+      // It is plugged back in.
+      fs.mkdirSync(mirror);
+      assert.ok(await until(() => copied()?.ballots.length === 2, 9000), 'caught up by itself');
+    } finally {
+      await e.done();
+      fs.rmSync(mirror, { recursive: true, force: true });
+    }
+  });
+
+  test('X32 a key holding an earlier run keeps that copy', async () => {
+    const mirror = tmp();
+    fs.writeFileSync(path.join(mirror, 'vote.mirror.json'), '{"earlier":true}');
+    const e = await prepared({ BACKUP_DIR: mirror });
+    try {
+      const kept = fs.readdirSync(mirror).find((f) => /^vote\.mirror-\d+\.json$/.test(f));
+      assert.ok(kept, 'earlier copy renamed');
+      assert.equal(fs.readFileSync(path.join(mirror, kept), 'utf8'), '{"earlier":true}');
+    } finally {
+      await e.done();
+      fs.rmSync(mirror, { recursive: true, force: true });
+    }
+  });
+
+  test('X33 the start warns about a certificate that will not work on the day', (t) => {
+    const dir = tmp();
+    try {
+      try {
+        execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '30', '-subj', '/CN=t', '-addext', 'subjectAltName=IP:192.168.1.10',
+          '-keyout', path.join(dir, 'k.pem'), '-out', path.join(dir, 'c.pem')], { stdio: 'ignore' });
+      } catch { return t.skip('openssl not available'); }
+      const pem = fs.readFileSync(path.join(dir, 'c.pem'));
+      assert.deepEqual(certificateWarnings(pem, ['192.168.1.10']), []);
+      assert.match(certificateWarnings(pem, ['192.168.1.10', '10.0.0.7']).join(), /does not cover 10\.0\.0\.7/);
+      assert.match(certificateWarnings(pem, [], Date.now() + 20 * 86400000).join(), /expires in \d+ days/);
+      assert.match(certificateWarnings(pem, [], Date.now() + 40 * 86400000).join(), /has expired/);
+      assert.match(certificateWarnings('not a certificate', []).join(), /cannot be read/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

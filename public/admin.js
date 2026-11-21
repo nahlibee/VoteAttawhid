@@ -161,7 +161,10 @@ function renderRounds() {
           h('div', { class: 'muted' }, state.teams.length
             ? `الفرق: ${state.teams.map((t) => `${t.name}: ${paperCount(t.ballots, t.cancelled)}`).join(' | ')}`
             : 'لا يوجد أي فريق بعد: أنشئ الفرق من تبويب «فرق الفرز».'),
-          h('div', { class: 'muted' }, `الأسماء في اللائحة: ${state.people.length} (منهم ${state.people.filter((p) => p.isMember).length} عضوا)`)),
+          h('div', { class: 'muted' }, `الأسماء في اللائحة: ${state.people.length} (منهم ${state.people.filter((p) => p.isMember).length} عضوا)`),
+          state.mirror?.enabled && h('div', { class: state.mirror.ok === false ? 'verdict warn' : 'muted' }, state.mirror.ok === false
+            ? 'تعذر الحفظ في النسخة الثانية: تحقق من مفتاح USB. الفرز يستمر والبيانات محفوظة على هذا الحاسوب.'
+            : `النسخة الثانية للبيانات: تعمل${state.mirror.at ? ` (آخر حفظ ${new Date(state.mirror.at).toLocaleTimeString('fr-MA')})` : ''}`)),
         h('button', { class: 'primary', onclick: () => roundDialog() }, '＋ جولة جديدة'),
         h('button', { onclick: printResults }, 'طباعة النتائج'))),
     ...(state.rounds.length ? state.rounds.map(roundCard) : [h('div', { class: 'card' }, h('p', { class: 'muted' },

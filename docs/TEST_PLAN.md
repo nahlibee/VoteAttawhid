@@ -9,7 +9,9 @@ This plan checks that the vote counting app gives correct results and that every
 | Counting rules | Majorities, top five, draws, non-members | Automated, `test/results.test.js` | 32 |
 | Screen logic | Name search, result sentences, proposed next round, page scripts valid | Automated, `test/frontend.test.js` | 27 |
 | Server | Logins, permissions, team codes, paper entry, duplicate names, publishing, restart, HTTPS | Automated, `test/api.test.js` | 67 |
-| Buttons and keyboard | Every control on the three pages, with the election scenarios | Automated in Firefox, `e2e/ui-check.js` | 84 checks |
+| Security and integrity | Attacks, retried papers, all-or-nothing saves, tampering, event safeguards | Automated, `test/security.test.js` | 37 |
+| Random use | 2,500 random API calls from a fixed seed, with an independent recount | Automated, `test/fuzz.test.js` | 1 |
+| Buttons and keyboard | Every control on the three pages, with the election scenarios | Automated in Firefox, `e2e/ui-check.js` | 88 checks |
 | Full scenarios | A complete election, nominal and not | By hand, section 5 | 9 |
 | Event conditions | Several laptops, network, power | By hand, section 6 | 8 |
 
@@ -21,7 +23,7 @@ This plan checks that the vote counting app gives correct results and that every
 node e2e/ui-check.js
 ```
 
-Needs Firefox and openssl. Takes about 3 minutes. Expected last line: `84 passed, 0 failed`. Screenshots of any failure are saved in `e2e/out/`.
+Needs Firefox and openssl. Takes about 3 minutes. Expected last line: `88 passed, 0 failed`. Screenshots of any failure are saved in `e2e/out/`.
 
 ### Run the automated tests
 
@@ -29,7 +31,7 @@ Needs Firefox and openssl. Takes about 3 minutes. Expected last line: `84 passed
 node --test
 ```
 
-Expected last lines: `pass 126`, `fail 0`. It takes about one second. The tests start their own temporary server on a spare port with an empty data folder, so they never touch real votes and can run while the app is in use.
+Expected last lines: `pass 164`, `fail 0`. It takes a few seconds. The tests start their own temporary server on a spare port with an empty data folder, so they never touch real votes and can run while the app is in use.
 
 ### Rules of reference
 
@@ -48,15 +50,18 @@ Expected last lines: `pass 126`, `fail 0`. It takes about one second. The tests 
 | Name added by a team | Waits for the supervisor («في انتظار المصادقة»); not counted until accepted; rejected stays not counted |
 | Name written twice, or not a candidate | Removed from the paper entirely; the limits are then checked on the names left |
 | Teams | Created by the supervisor only; each team logs in with its own 5-digit code, on one device at a time |
-| Wrong team codes | After 5 wrong codes a device waits 1 minute; other devices are not affected |
+| Wrong codes | After 5 wrong codes (team or supervisor) a device waits 1 minute; other devices are not affected, unless wrong team codes across all devices reach 30 in a minute |
 | Rejected name | Removed from its papers; a paper left under the minimum counts as cancelled until the name is accepted |
 | Open rounds | Only one round can be open at a time |
 | History | Every change is recorded with its time and author, without any code; visible to the supervisor only |
-| Deleting a paper | A team only asks, for its own paper in an open round; the paper stays counted until the supervisor accepts; a rejected request cannot be sent again |
+| Deleting a paper | A team only asks, for its own paper in an open round; the paper stays counted until the supervisor accepts; a rejected request cannot be sent again; a closed round must be reopened first |
+| Publishing | Only a closed round; reopening hides the result |
+| Paper sent again | Counted once, even after a lost answer |
+| Refused request | Changes nothing |
 
 ### Pass criteria
 
-- All 126 automated tests pass.
+- All 164 automated tests pass.
 - Every line of sections 4, 5 and 6 is marked OK, or the failure is understood and accepted in writing by the supervisor.
 - A rehearsal of section 5, scenario S1, has been done on the event laptops.
 
@@ -205,6 +210,30 @@ Expected last lines: `pass 126`, `fail 0`. It takes about one second. The tests 
 | H02 | A | Open the `http://` address | Redirected to `https://` on the same port |
 | H03 | N | Setup and login over HTTPS | Work |
 
+### Security and integrity
+
+| ID | Case | Expected |
+|---|---|---|
+| X01 | Addresses with null bytes and odd paths | Server keeps running |
+| X02, X02b | Requests from another site; behind a proxy | Refused; only the declared address is accepted, limits apply per device |
+| X03, X04 | Security headers; other methods on pages | Present on every response; refused |
+| X05-X07 | Oversized requests, wrong value types, very long codes | Clean refusal, no server error |
+| X08, X09 | First setup from another device; short code | Needs the key shown on the server; refused |
+| X10, X11 | Repeated wrong supervisor codes; wrong team codes from many addresses | Device waits and it is recorded; shared limit applies |
+| X12-X14 | Log out; supervisor code change; expired login | Login really ends; other supervisor logins end; team freed |
+| X15, X16 | Same paper sent twice; retry of a deleted paper | Counted once; does not come back |
+| X17 | Request refused half way | Nothing changed, nothing recorded |
+| X18, X19, X19b | Publishing an open round; deleting from a closed round; opening with candidates no longer retained | Refused |
+| X20 | Member decision that changes a closed result | Flagged to the supervisor and recorded |
+| X21, X21b | Names disguised with invisible characters; list with an oversized name | Recognised as the same person; whole list refused |
+| X22 | Deleting a round with papers | A copy of the data is kept first |
+| X23-X26 | Tokens and rights on disk; upgrade of saved logins; damaged file; restart without change | Safe; logins kept; refuses to start and leaves the file; no extra backup |
+| X27, X27b, X28 | File edited outside the app, then a merge; normal merge | Detected and stays detected; stays valid |
+| X29, X30 | Name matching in browser and server; hidden characters in the source | Identical; none |
+| X31, X32 | Second copy, USB key removed and put back; key holding an earlier run | Count continues, supervisor told, catches up; earlier copy kept |
+| X33 | Certificate wrong for this network, expiring or expired | Warning at start |
+| Z01 | Random use of the API | No server error; totals, seats, majorities and an independent recount always agree |
+
 ## 4. Every button and key
 
 All lines below are run by `e2e/ui-check.js`. They can also be done by hand; write OK or KO in the last column.
@@ -270,6 +299,10 @@ Do these in a browser on the event laptops. Write OK or KO in the last column. P
 | M64 | «حذف» (teams tab) | On a team without papers; look at a team with papers | Removed after confirmation; no delete button | |
 | M65 | Notice «طلبات حذف أوراق», «قبول الحذف» / «رفض» | A team asks to delete a paper | Within 3 s, on any tab: red message and notice with the paper, team and round. Accept removes it; reject keeps it counted | |
 | M66 | Tab «السجل» | Open it after some changes | Changes listed, newest first, with time and author | |
+| K1 | Team «حفظ الورقة» | The answer is lost after the server saved | Red bar and message; saving again counts the paper once | |
+| K2 | «نشر النتيجة للعموم», «حذف» in the papers window | Open round; closed round | Publish not offered while open; no delete on a closed round | |
+| K3 | Tab «السجل» | Open it | Integrity check and fingerprint shown | |
+| K4 | «خروج» | Log out, then try the old login | Refused by the server | |
 
 ### Counting team page (`/team`)
 
@@ -339,6 +372,6 @@ Use a small assembly so the numbers can be entered quickly: **10 members expecte
 - **Papers are not numbered**, so the app cannot detect the same paper entered twice. The only guard is the warning when the total exceeds the present count (M46). Each team should move entered papers to a separate box.
 - **A tied run-off and a tied draw re-vote have no automatic rule.** The app announces the draw with the names; the committee decides.
 - **The `https://` warning** appears on each device until `certs/ca.pem` is imported in its browser.
-- **The wrong-code wait is per network address.** Someone who keeps changing address on the Wi-Fi can try more codes. Having every team log in before the first round closes this, because a code already in use cannot be opened elsewhere.
+- **The wrong-code wait is per network address, with a shared limit of 30 wrong team codes per minute.** Someone flooding wrong codes can delay new team logins by up to a minute. Having every team log in before the first round avoids this, and a code already in use cannot be opened elsewhere.
 - **A team stays tied to its device until it logs out.** If the device fails, or its browser data is cleared, the supervisor presses «رمز جديد» so the team can log in from another device.
 - **Screens update every 3 seconds** (teams) and 3 seconds (supervisor). A team can still see a round for up to 3 seconds after it is closed; it is then told if a paper in progress was not saved.

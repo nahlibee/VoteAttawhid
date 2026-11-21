@@ -9,7 +9,7 @@ This plan checks that the vote counting app gives correct results and that every
 | Counting rules | Majorities, top five, draws, non-members | Automated, `test/results.test.js` | 32 |
 | Screen logic | Name search, result sentences, proposed next round, page scripts valid | Automated, `test/frontend.test.js` | 27 |
 | Server | Logins, permissions, team codes, paper entry, duplicate names, publishing, restart, HTTPS | Automated, `test/api.test.js` | 67 |
-| Security and integrity | Attacks, retried papers, all-or-nothing saves, tampering, event safeguards | Automated, `test/security.test.js` | 37 |
+| Security and integrity | Attacks, retried papers, all-or-nothing saves, tampering, event safeguards | Automated, `test/security.test.js` | 41 |
 | Random use | 2,500 random API calls from a fixed seed, with an independent recount | Automated, `test/fuzz.test.js` | 1 |
 | Buttons and keyboard | Every control on the three pages, with the election scenarios | Automated in Firefox, `e2e/ui-check.js` | 88 checks |
 | Full scenarios | A complete election, nominal and not | By hand, section 5 | 9 |
@@ -31,7 +31,7 @@ Needs Firefox and openssl. Takes about 3 minutes. Expected last line: `88 passed
 node --test
 ```
 
-Expected last lines: `pass 164`, `fail 0`. It takes a few seconds. The tests start their own temporary server on a spare port with an empty data folder, so they never touch real votes and can run while the app is in use.
+Expected last lines: `pass 168`, `fail 0`. It takes a few seconds. The tests start their own temporary server on a spare port with an empty data folder, so they never touch real votes and can run while the app is in use.
 
 ### Rules of reference
 
@@ -61,7 +61,7 @@ Expected last lines: `pass 164`, `fail 0`. It takes a few seconds. The tests sta
 
 ### Pass criteria
 
-- All 164 automated tests pass.
+- All 168 automated tests pass.
 - Every line of sections 4, 5 and 6 is marked OK, or the failure is understood and accepted in writing by the supervisor.
 - A rehearsal of section 5, scenario S1, has been done on the event laptops.
 
@@ -219,7 +219,7 @@ Expected last lines: `pass 164`, `fail 0`. It takes a few seconds. The tests sta
 | X03, X04 | Security headers; other methods on pages | Present on every response; refused |
 | X05-X07 | Oversized requests, wrong value types, very long codes | Clean refusal, no server error |
 | X08, X09 | First setup from another device; short code | Needs the key shown on the server; refused |
-| X10, X11 | Repeated wrong supervisor codes; wrong team codes from many addresses | Device waits and it is recorded; shared limit applies |
+| X10, X11, X11b | Repeated wrong supervisor codes; wrong team codes from many addresses; damaged team entry | Device waits and it is recorded; shared limit applies; cannot be logged into |
 | X12-X14 | Log out; supervisor code change; expired login | Login really ends; other supervisor logins end; team freed |
 | X15, X16 | Same paper sent twice; retry of a deleted paper | Counted once; does not come back |
 | X17 | Request refused half way | Nothing changed, nothing recorded |
@@ -232,6 +232,7 @@ Expected last lines: `pass 164`, `fail 0`. It takes a few seconds. The tests sta
 | X29, X30 | Name matching in browser and server; hidden characters in the source | Identical; none |
 | X31, X32 | Second copy, USB key removed and put back; key holding an earlier run | Count continues, supervisor told, catches up; earlier copy kept |
 | X33 | Certificate wrong for this network, expiring or expired | Warning at start |
+| X34-X36 | Request dripped byte by byte, over HTTP and HTTPS; normal polling | Connection closed; polling undisturbed |
 | Z01 | Random use of the API | No server error; totals, seats, majorities and an independent recount always agree |
 
 ## 4. Every button and key

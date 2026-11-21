@@ -10,6 +10,7 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const net = require('net');
+const tls = require('tls');
 const vm = require('vm');
 const { execFileSync } = require('child_process');
 const results = require('../lib/results');
@@ -231,6 +232,13 @@ describe('Logins', () => {
       for (let i = 2; i < 8; i++) hits.push((await e.api('POST', '/login', { role: 'team', code: 'nope' }, undefined, { from: `127.0.1.${i}` })).status);
       assert.deepEqual(hits, [401, 401, 401, 401, 429, 429]);
     } finally { await e.done(); }
+  });
+
+  test('X11b a team entry without a code can never be logged into', () => {
+    const { findTeamByCode } = require('../lib/auth');
+    const teams = [{ id: 1, name: 'بلا رمز' }, { id: 2, name: 'فارغ', code: '' }, { id: 3, name: 'عادي', code: '12345' }];
+    for (const typed of ['undefined', 'null', '']) assert.equal(findTeamByCode(teams, typed), null, typed);
+    assert.equal(findTeamByCode(teams, '12345').id, 3);
   });
 
   test('X12 logging out ends the login on the server', async () => {
@@ -619,6 +627,76 @@ describe('Event safeguards', () => {
       assert.match(certificateWarnings(pem, [], Date.now() + 40 * 86400000).join(), /has expired/);
       assert.match(certificateWarnings('not a certificate', []).join(), /cannot be read/);
     } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Slow clients', () => {
+  // Sends a request one byte at a time and reports when the server hangs up.
+  const drip = (connect, readyEvent, limitMs) => new Promise((resolve) => {
+    const started = Date.now();
+    const sock = connect();
+    sock.on('error', () => {});
+    sock.once(readyEvent, () => {
+      sock.write('GET / HTTP/1.1\r\nHost: x\r\nX-Slow: ');
+      const timer = setInterval(() => { if (!sock.destroyed) sock.write('a'); }, 60);
+      const stop = setTimeout(() => { clearInterval(timer); sock.destroy(); resolve(null); }, limitMs);
+      sock.once('close', () => { clearInterval(timer); clearTimeout(stop); resolve(Date.now() - started); });
+    });
+  });
+
+  test('X34 a request dripped byte by byte cannot hold a connection (HTTP)', async () => {
+    const dir = tmp();
+    const srv = await startServer(dir, { REQUEST_DEADLINE_MS: '500' });
+    try {
+      const closed = await drip(() => net.connect(srv.port, '127.0.0.1'), 'connect', 3000);
+      assert.ok(closed !== null && closed < 1500, `closed after ${closed} ms`);
+      assert.equal((await raw(srv.port, { path: '/api/public' })).status, 200);
+    } finally {
+      await srv.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('X35 a request dripped byte by byte cannot hold a connection (HTTPS)', async (t) => {
+    const dir = tmp();
+    const certs = path.join(dir, 'certs');
+    fs.mkdirSync(certs);
+    try {
+      execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1',
+        '-keyout', path.join(certs, 'key.pem'), '-out', path.join(certs, 'cert.pem')], { stdio: 'ignore' });
+    } catch {
+      fs.rmSync(dir, { recursive: true, force: true });
+      return t.skip('openssl not available');
+    }
+    const srv = await startServer(dir, { REQUEST_DEADLINE_MS: '500', CERT_DIR: certs });
+    try {
+      const closed = await drip(() => tls.connect({ port: srv.port, host: '127.0.0.1', rejectUnauthorized: false }), 'secureConnect', 3000);
+      assert.ok(closed !== null && closed < 1500, `closed after ${closed} ms`);
+      const plain = await drip(() => net.connect(srv.port, '127.0.0.1'), 'connect', 3000);
+      assert.ok(plain !== null && plain < 1500, `plain connection closed after ${plain} ms`);
+    } finally {
+      await srv.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('X36 a normal device polling on one connection is not disturbed', async () => {
+    const dir = tmp();
+    const srv = await startServer(dir, { REQUEST_DEADLINE_MS: '500' });
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const get = () => new Promise((resolve, reject) => {
+      http.get({ agent, host: '127.0.0.1', port: srv.port, path: '/api/public' }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); }).on('error', reject);
+    });
+    try {
+      for (let i = 0; i < 12; i++) {
+        assert.equal(await get(), 200, `poll ${i}`);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    } finally {
+      agent.destroy();
+      await srv.stop();
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

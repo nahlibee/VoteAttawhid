@@ -36,6 +36,7 @@ This page is for whoever runs the app at the general assembly. It says what the 
 | Threat | Protection |
 |---|---|
 | Crashing the server with a crafted request | Requests are validated; one failure cannot stop the others |
+| Tying up the server with very slow requests | Every request has a time limit, however slowly it arrives |
 | A paper counted twice after a network failure | Each paper has an identity; a retry returns the saved paper |
 | Guessing codes | Limits per device, a shared limit for team codes across all devices, slow hashing |
 | Someone on the network claiming the first setup | Setup only from the laptop itself, or with a key shown in its terminal |

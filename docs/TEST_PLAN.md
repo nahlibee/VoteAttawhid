@@ -201,6 +201,10 @@ Expected last lines: `pass 126`, `fail 0`. It takes about one second. The tests 
 | A47 | F | Open or reopen a round while another is open | Refused with the title of the open round |
 | A48 | N/F | Bureau re-vote with one candidate; other rounds with one candidate | Accepted / refused |
 | A49 | F | Delete a name that only appears as a duplicate on a paper | Refused |
+| A50 | N | Paste a list of names that cannot be voted for | They stay registered members; expected, present and majorities unchanged; recorded in the history |
+| A51 | N/F | Write a blocked name on a paper, or make it a candidate | Removed from the paper, which counts for the others or is refused if too short; candidate refused |
+| A52 | F | Block a name already on a paper | Refused and reported; its votes do not change |
+| A53 | N/F | Merge into a blocked name; merge a blocked name away; merge a candidate into it | Name leaves the papers / refused / refused |
 | H01 | N | Start with a certificate | Pages answer in HTTPS |
 | H02 | A | Open the `http://` address | Redirected to `https://` on the same port |
 | H03 | N | Setup and login over HTTPS | Work |

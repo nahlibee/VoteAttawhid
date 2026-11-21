@@ -54,6 +54,7 @@ All data is saved in `data/vote.json` after every action. A backup copy is made 
 - Only one round can be open at a time, so a team cannot enter a paper in the wrong round.
 - After 5 wrong team codes, a device must wait 1 minute before trying again.
 - The **السجل** tab keeps the history of every change (papers deleted, cancelled counts, rounds, names, teams, logins) with its time and author. It cannot be edited from the app.
+- **Members who cannot be voted for:** paste their names in the **لائحة الأعضاء** tab. They stay registered, and the expected count, the present count and both majorities do not change. A blocked name written on a paper is removed from it, as for a name that is not a candidate. Enter this list before the first round: a name already on a paper or a candidate list cannot be blocked, so that no entered vote changes.
 - The approval of the two vice-presidents is counted on the podium and is not in the app.
 
 ### Entry shortcuts for the teams

@@ -985,6 +985,70 @@ describe('Rules added after the logic review', () => {
     await finish(id);
     assert.equal((await api('DELETE', '/people/8', undefined, sup)).status, 200, 'free again once the paper is gone');
   });
+
+  const personNamed = async (name) => (await state()).people.find((p) => p.name === name);
+
+  test('A50 a list of registered names cannot be voted for, and the counts and majorities stay the same', async () => {
+    await api('PUT', '/settings', { expected: 170, present: 160 }, sup);
+    const before = (await state()).settings;
+    assert.equal((await api('POST', '/people/no-vote', { text: 'ممنوع أول' }, team)).status, 401);
+    const res = await api('POST', '/people/no-vote', { text: 'ممنوع أول\nممنوع ثان\t12\nعمر التازي\nممنوع أول' }, sup);
+    assert.deepEqual(res.data, { marked: 3, refused: [], total: 4 });
+    assert.deepEqual((await state()).settings, before);
+    for (const name of ['ممنوع أول', 'ممنوع ثان', 'عمر التازي']) {
+      const p = await personNamed(name);
+      assert.deepEqual([p.isMember, p.noVote], [true, true], name);
+    }
+    assert.match((await api('GET', '/history', undefined, sup)).data[0].text, /منع التصويت على: ممنوع أول/);
+  });
+
+  test('A51 a blocked name is removed from a paper and cannot be a candidate', async () => {
+    const x = (await personNamed('ممنوع أول')).id;
+    const id = await open({ ...FREE, title: 'ترشيح ممنوع', min: 3 });
+    const ok = (await api('POST', '/ballots', { roundId: id, choices: [x, 1, 2, 3] }, team)).data;
+    assert.deepEqual([ok.choices, ok.ignored], [[1, 2, 3], 1]);
+    assert.equal((await api('POST', '/ballots', { roundId: id, choices: [x, 1, 2] }, team)).status, 400, 'too few names left');
+    const r = await roundOf(id);
+    assert.equal(r.results.valid, 1);
+    assert.equal(r.results.rows.some((row) => row.id === x), false);
+    const cand = await api('POST', '/rounds', { kind: 'custom', title: 'مرشحون', mode: 'list', candidates: [x, 1], min: 1, max: 1, seats: 1, threshold: 'none' }, sup);
+    assert.equal(cand.status, 400);
+    await finish(id);
+  });
+
+  test('A52 a name already on a paper is not blocked, so no entered vote changes', async () => {
+    const id = await open({ ...FREE, title: 'ورقة قبل المنع' });
+    await api('POST', '/ballots', { roundId: id, choices: [2, 3] }, team);
+    assert.equal((await api('PATCH', '/people/2', { noVote: true }, sup)).status, 400);
+    const res = await api('POST', '/people/no-vote', { text: 'محمد بنعلي\nممنوع ثالث' }, sup);
+    assert.deepEqual([res.data.marked, res.data.refused], [1, ['محمد بنعلي']]);
+    assert.equal((await personNamed('محمد بنعلي')).noVote, undefined);
+    assert.equal((await roundOf(id)).results.rows.find((row) => row.id === 2).votes, 1);
+    const z = await personNamed('ممنوع ثالث');
+    assert.equal((await api('PATCH', `/people/${z.id}`, { noVote: false }, sup)).status, 200);
+    assert.deepEqual((await api('POST', '/ballots', { roundId: id, choices: [z.id] }, team)).data.choices, [z.id], 'can be voted for again');
+    await finish(id);
+  });
+
+  test('A53 merging into a blocked name removes it from the papers; a blocked name cannot be merged away', async () => {
+    const blocked = (await personNamed('ممنوع أول')).id;
+    const z = (await api('POST', '/people', { name: 'كتابة ممنوعة' }, team)).data;
+    const id = await open({ ...FREE, title: 'دمج ممنوع' });
+    const a = (await api('POST', '/ballots', { roundId: id, choices: [z.id, 1] }, team)).data;
+    const b = (await api('POST', '/ballots', { roundId: id, choices: [z.id] }, team)).data;
+    const m = await api('POST', '/people/merge', { from: z.id, to: blocked }, sup);
+    assert.deepEqual(m.data.cancelled, { 'دمج ممنوع': 1 });
+    const all = (await api('GET', `/rounds/${id}/ballots`, undefined, sup)).data;
+    const kept = all.find((p) => p.id === a.id);
+    assert.deepEqual([kept.choices, kept.ignored], [[1], 1]);
+    assert.equal(all.find((p) => p.id === b.id).cancelled, true);
+    assert.equal((await roundOf(id)).results.rows.some((row) => row.id === blocked), false);
+    assert.equal((await api('POST', '/people/merge', { from: blocked, to: 1 }, sup)).status, 400);
+    await finish(id);
+    const c = (await api('POST', '/rounds', { kind: 'custom', title: 'مرشحون', mode: 'list', candidates: [3, 4], min: 1, max: 1, seats: 1, threshold: 'none' }, sup)).data;
+    assert.equal((await api('POST', '/people/merge', { from: 3, to: blocked }, sup)).status, 400, 'a candidate cannot become blocked');
+    await api('DELETE', `/rounds/${c.id}`, undefined, sup);
+  });
 });
 
 describe('HTTPS', () => {

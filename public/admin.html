@@ -250,7 +250,7 @@ function roundDialog(existing, preset) {
   const picker = namePicker({
     people: () => {
       const a = allowed();
-      return state.people.filter((p) => p.isMember && (!a || a.ids.includes(p.id)));
+      return state.people.filter((p) => p.isMember && !p.noVote && (!a || a.ids.includes(p.id)));
     },
     exclude: () => new Set(cands),
     onPick: (p) => { cands.push(p.id); drawChips(); picker.focus(); },
@@ -307,7 +307,7 @@ async function ballotsDialog(r) {
       h('td', { class: 'muted' }, `#${b.id} · ${b.team}`),
       h('td', {}, b.cancelled ? h('span', { class: 'badge warn' }, b.cancelledByMerge ? 'ملغاة بعد الدمج' : 'ورقة ملغاة') : b.choices.map(name).join(' ، '),
         b.dropped && h('span', { class: 'badge warn' }, `مكرر لا يحتسب: ${b.dropped.map(name).join(' ، ')}`),
-        b.ignored && h('span', { class: 'badge warn' }, `أسماء خارج اللائحة لا تحتسب: ${b.ignored}`),
+        b.ignored && h('span', { class: 'badge warn' }, `${r.mode === 'open' ? 'أسماء لا يمكن التصويت عليها' : 'أسماء خارج اللائحة لا تحتسب'}: ${b.ignored}`),
         b.deleteRequest && h('span', { class: 'badge warn' }, 'طلب حذف'),
         b.short && h('span', { class: 'badge warn' }, 'ملغاة: بقي أقل من الحد بعد رفض اسم')),
       h('td', {}, h('button', { class: 'small danger', onclick: () => {
@@ -318,17 +318,25 @@ async function ballotsDialog(r) {
 }
 
 // ---------- people ----------
+let noVoteRefused = []; // names from the last pasted list that could not be blocked
+
 function renderPeople() {
   const one = h('input', { type: 'text', placeholder: 'الاسم الكامل' });
   const bulk = h('textarea', { placeholder: 'ألصق هنا لائحة الأعضاء: اسم واحد في كل سطر (يمكن نسخ عمود الأسماء مباشرة من ملف Excel)' });
+  const blockedList = h('textarea', { placeholder: 'ألصق هنا الأسماء التي لا يمكن التصويت عليها: اسم واحد في كل سطر' });
   const search = h('input', { type: 'text', placeholder: 'بحث في اللائحة…', value: filter });
   const listBox = h('div', { class: 'scroll' });
   const drawList = () => {
     const shown = filter ? searchPeople(state.people, filter, 500) : state.people;
-    const sorted = shown.slice().sort((a, b) => a.isMember - b.isMember || a.name.localeCompare(b.name, 'ar'));
+    const sorted = shown.slice().sort((a, b) => a.isMember - b.isMember || !!b.noVote - !!a.noVote || a.name.localeCompare(b.name, 'ar'));
     listBox.replaceChildren(h('table', {}, h('tbody', {}, sorted.map((p) => h('tr', {},
-      h('td', {}, p.name, h('span', { class: 'badge ' + (p.isMember ? 'ok' : 'warn') }, p.isMember ? 'عضو' : p.pending ? 'في انتظار المصادقة' : 'غير عضو')),
+      h('td', {}, p.name, h('span', { class: 'badge ' + (p.isMember ? 'ok' : 'warn') }, p.isMember ? 'عضو' : p.pending ? 'في انتظار المصادقة' : 'غير عضو'),
+        p.noVote && h('span', { class: 'badge warn' }, 'لا يمكن التصويت عليه')),
       h('td', { class: 'row', style: 'justify-content:flex-end' },
+        p.noVote && h('button', { class: 'small', onclick: () => act(() => api('PATCH', '/people/' + p.id, { noVote: false }), 'يمكن التصويت عليه الآن') }, 'السماح بالتصويت عليه'),
+        !p.noVote && !p.used && h('button', { class: 'small', onclick: () => {
+          if (confirm(`منع التصويت على «${p.name}»؟ يبقى العدد المقرر وعدد الحاضرين كما هما.`)) act(() => api('PATCH', '/people/' + p.id, { noVote: true }), 'لا يمكن التصويت عليه الآن');
+        } }, 'منع التصويت عليه'),
         !p.isMember && h('button', { class: 'small primary', onclick: () => act(() => api('PATCH', '/people/' + p.id, { isMember: true }), 'تم اعتماده كعضو، وأصواته تحتسب الآن') }, 'اعتماده كعضو'),
         p.isMember && h('button', { class: 'small', onclick: () => {
           if (confirm(`إزالة صفة العضوية عن «${p.name}»؟`)) act(() => api('PATCH', '/people/' + p.id, { isMember: false }));
@@ -344,6 +352,7 @@ function renderPeople() {
   };
   search.oninput = () => { filter = search.value; drawList(); };
   const nonMembers = state.people.filter((p) => !p.isMember).length;
+  const blockedCount = state.people.filter((p) => p.noVote).length;
   app.replaceChildren(
     h('div', { class: 'card' },
       h('h2', {}, 'إضافة عضو'),
@@ -359,7 +368,18 @@ function renderPeople() {
         toast(`تمت إضافة ${r.added} اسما من أصل ${r.total}`);
       }) }, 'إضافة اللائحة'))),
     h('div', { class: 'card' },
-      h('h2', {}, `اللائحة: ${state.people.length} اسما`, nonMembers ? h('span', { class: 'badge warn' }, `${nonMembers} غير عضو`) : null),
+      h('h2', {}, `أعضاء لا يمكن التصويت عليهم: ${blockedCount}`),
+      h('p', { class: 'muted' }, 'يبقون مسجلين، ولا يتغير العدد المقرر ولا عدد الحاضرين ولا الأغلبية. إذا كتب اسمهم في ورقة يحذف منها وتحتسب لباقي الأسماء، وإذا بقي أقل من الحد توضع الورقة جانبا.'),
+      noVoteRefused.length > 0 && h('div', { class: 'verdict warn' }, `لم يمنع التصويت على هذه الأسماء لأنها وردت في أوراق أو في لائحة مرشحين: ${noVoteRefused.join(' ، ')}`),
+      blockedList,
+      h('p', {}, h('button', { class: 'primary', onclick: () => act(async () => {
+        const r = await api('POST', '/people/no-vote', { text: blockedList.value });
+        noVoteRefused = r.refused;
+        toast(`تم منع التصويت على ${r.marked} اسما من أصل ${r.total}`, r.refused.length ? 'err' : undefined);
+      }) }, 'منع التصويت على هذه الأسماء'))),
+    h('div', { class: 'card' },
+      h('h2', {}, `اللائحة: ${state.people.length} اسما`, nonMembers ? h('span', { class: 'badge warn' }, `${nonMembers} غير عضو`) : null,
+        blockedCount ? h('span', { class: 'badge warn' }, `${blockedCount} لا يمكن التصويت عليهم`) : null),
       h('div', { class: 'field' }, search),
       listBox));
   drawList();

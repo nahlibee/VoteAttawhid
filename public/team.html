@@ -100,7 +100,8 @@ function render() {
   renderSide();
 }
 
-const counted = () => picks.filter((id) => !dups.has(id));
+const blockedPicks = () => picks.filter((id) => byId(id)?.noVote);
+const counted = () => picks.filter((id) => !dups.has(id) && !byId(id)?.noVote);
 const clearPaper = () => { picks = []; dups = new Set(); outside = 0; };
 const setOutside = (n) => { outside = Math.max(0, Math.min(20, n)); renderEntry(); };
 
@@ -142,8 +143,8 @@ function renderEntry() {
     $('#chips').replaceChildren(...picks.map((id, i) => {
       const p = byId(id);
       const dup = dups.has(id);
-      return h('span', { class: 'chip' + (dup ? ' dup' : p.isMember ? '' : ' nonmember') }, `${i + 1}. ${p.name}`,
-        dup ? ' (مكرر: لا يحتسب)' : !p.isMember && (p.pending ? ' (في انتظار مصادقة المشرف)' : ' (غير عضو)'),
+      return h('span', { class: 'chip' + (dup || p.noVote ? ' dup' : p.isMember ? '' : ' nonmember') }, `${i + 1}. ${p.name}`,
+        dup ? ' (مكرر: لا يحتسب)' : p.noVote ? ' (لا يمكن التصويت عليه: لا يحتسب)' : !p.isMember && (p.pending ? ' (في انتظار مصادقة المشرف)' : ' (غير عضو)'),
         h('button', { title: dup ? 'ليس مكررا' : 'حذف', onclick: () => {
           if (dup) dups.delete(id); else picks = picks.filter((x) => x !== id);
           renderEntry();
@@ -154,12 +155,18 @@ function renderEntry() {
   const n = counted().length;
   $('#save').disabled = !(n >= r.min && n <= r.max);
   $('#hint').textContent = `الأسماء المحتسبة: ${n}` + (dups.size ? ` · أسماء مكررة لا تحتسب: ${dups.size}` : '')
-    + (outside ? ` · أسماء خارج اللائحة لا تحتسب: ${outside}` : '');
+    + (outside ? ` · أسماء خارج اللائحة لا تحتسب: ${outside}` : '')
+    + (blockedPicks().length ? ` · لا يمكن التصويت عليهم: ${blockedPicks().length}` : '');
 }
 
 function addPick(id) {
   const r = current();
   if (picks.includes(id)) return markDup(id);
+  if (byId(id)?.noVote) {
+    toast(`«${byId(id).name}» لا يمكن التصويت عليه: لا يحتسب في هذه الورقة`, 'err');
+    picks.push(id);
+    return renderEntry();
+  }
   if (counted().length >= r.max) return toast(`الحد الأقصى ${r.max} أسماء. إذا كانت الورقة تضم أكثر فضعها جانبا ليفحصها المشرف.`, 'err');
   picks.push(id);
   renderEntry();
@@ -189,7 +196,7 @@ async function saveBallot() {
   if (!r || saving) return;
   const n = counted().length;
   if (n < r.min) {
-    const why = (dups.size || outside ? `بعد حذف الأسماء المكررة أو الخارجة عن اللائحة يبقى ${n}. ` : '')
+    const why = (dups.size || outside || blockedPicks().length ? `بعد حذف الأسماء التي لا تحتسب يبقى ${n}. ` : '')
       + `يجب ${r.min} أسماء على الأقل. ضع الورقة جانبا ليفحصها المشرف`;
     toast(why + (picks.length || outside ? '، ثم اضغط «مسح».' : '.'), 'err');
     return;
@@ -216,7 +223,7 @@ function renderSide() {
     mine.length ? h('table', {}, h('tbody', {}, mine.map((b) => h('tr', {},
       h('td', {}, b.cancelled ? h('span', { class: 'badge warn' }, 'ورقة ملغاة') : b.choices.map((id) => byId(id)?.name).join(' ، '),
         b.dropped && h('span', { class: 'badge warn' }, `مكرر لا يحتسب: ${b.dropped.map((id) => byId(id)?.name).join(' ، ')}`),
-        b.ignored && h('span', { class: 'badge warn' }, `أسماء خارج اللائحة لا تحتسب: ${b.ignored}`),
+        b.ignored && h('span', { class: 'badge warn' }, `${r.mode === 'open' ? 'أسماء لا يمكن التصويت عليها' : 'أسماء خارج اللائحة لا تحتسب'}: ${b.ignored}`),
         b.deleteRequest && h('span', { class: 'badge warn' }, 'في انتظار موافقة المشرف على الحذف'),
         b.deleteRejected && h('span', { class: 'badge warn' }, 'رفض المشرف الحذف'),
         b.short && h('span', { class: 'badge warn' }, 'ملغاة: بقي أقل من الحد بعد رفض اسم')),

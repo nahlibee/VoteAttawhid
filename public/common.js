@@ -90,7 +90,7 @@ function namePicker(opts) {
     list.replaceChildren(...items.map((it, i) => h('div', {
       class: 'picker-item' + (i === active ? ' active' : '') + (it.create ? ' create' : ''),
       onmousedown: (e) => { e.preventDefault(); choose(i); },
-    }, it.create ? `➕ إضافة «${it.create}» كاسم جديد` : [it.p.name, !it.p.isMember && h('span', { class: 'badge warn' }, it.p.pending ? 'في انتظار المصادقة' : 'غير عضو')])));
+    }, it.create ? `➕ إضافة «${it.create}» كاسم جديد` : [it.p.name, !it.p.isMember && h('span', { class: 'badge warn' }, it.p.pending ? 'في انتظار المصادقة' : 'غير عضو'), it.p.noVote && h('span', { class: 'badge warn' }, 'لا يمكن التصويت عليه')])));
     list.style.display = items.length ? 'block' : 'none';
   }
 

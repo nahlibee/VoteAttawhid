@@ -18,7 +18,7 @@ const PUBLIC = path.join(__dirname, 'public');
 
 let db = {
   settings: { expected: 170, present: 0, supHash: '', supSalt: '' },
-  people: [], // {id, name, isMember}
+  people: [], // {id, name, isMember, noVote}: noVote = registered, but cannot be voted for
   rounds: [], // {id, title, kind, mode, candidates, min, max, seats, threshold, status, published, void}
   ballots: [], // {id, roundId, team, choices, at}
   sessions: {}, // token -> {role, team}
@@ -70,6 +70,12 @@ class HttpError extends Error {
 const bad = (msg, status = 400) => { throw new HttpError(status, msg); };
 
 const list = (v) => (Array.isArray(v) ? v : []);
+// One name per line; a column copied from Excel works.
+const pastedNames = (text) => {
+  const names = String(text || '').split(/[\r\n]+/).map((s) => s.split('\t')[0].trim()).filter(Boolean);
+  if (names.length > 5000) bad('اللائحة طويلة جدا');
+  return names;
+};
 const person = (id) => db.people.find((p) => p.id === id);
 const round = (id) => db.rounds.find((r) => r.id === id) || bad('الجولة غير موجودة', 404);
 const intIn = (v, lo, hi, label) => {
@@ -203,6 +209,8 @@ function roundInput(body, existing) {
   const mode = body.mode === 'open' ? 'open' : 'list';
   const candidates = mode === 'list' ? [...new Set(list(body.candidates).map(Number))] : [];
   if (candidates.some((id) => !person(id))) bad('مرشح غير موجود في اللائحة');
+  const blocked = candidates.map(person).find((p) => p.noVote);
+  if (blocked) bad(`لا يمكن التصويت على «${blocked.name}»`);
   // A bureau re-vote can be on a single remaining candidate, who must still reach the majority.
   if (mode === 'list' && body.kind === 'bureau2' && !candidates.length) bad('يجب اختيار مرشح واحد على الأقل');
   if (mode === 'list' && body.kind !== 'bureau2' && candidates.length < 2) bad('يجب اختيار مرشحين اثنين على الأقل');
@@ -332,7 +340,8 @@ function handle(method, url, body, session, ip) {
     for (const c of written) if (!person(c)) bad('اسم غير موجود');
     // A name that is not a candidate, or is written more than once, is removed from
     // the paper as if it was never written. The limits are then checked on the rest.
-    const outside = r.mode === 'list' ? written.filter((c) => !r.candidates.includes(c)) : [];
+    // The same goes for a name on the list of people who cannot be voted for.
+    const outside = written.filter((c) => person(c).noVote || (r.mode === 'list' && !r.candidates.includes(c)));
     ignored += outside.length;
     const { kept: choices, dropped } = splitDuplicates(written.filter((c) => !outside.includes(c)));
     if (choices.length < r.min || choices.length > r.max) {
@@ -465,8 +474,7 @@ function handle(method, url, body, session, ip) {
 
   if (route === 'POST /people/import') {
     sup();
-    const names = String(body.text || '').split(/[\r\n]+/).map((s) => s.split('\t')[0].trim()).filter(Boolean);
-    if (names.length > 5000) bad('اللائحة طويلة جدا');
+    const names = pastedNames(body.text);
     const before = db.people.length;
     const outsiders = db.people.filter((p) => !p.isMember);
     names.forEach((n) => addPerson(n, true));
@@ -477,11 +485,37 @@ function handle(method, url, body, session, ip) {
     return { added: db.people.length - before, total: names.length };
   }
 
+  // Registered people who cannot be voted for. The expected and present counts are
+  // separate numbers, so the majorities do not change. A name already on a paper or
+  // a candidate list is left as it is and reported, so no entered vote changes.
+  if (route === 'POST /people/no-vote') {
+    sup();
+    const names = pastedNames(body.text);
+    if (names.some((n) => n.replace(/\s+/g, ' ').length > 80)) bad('الاسم طويل جدا');
+    const marked = [];
+    const refused = [];
+    for (const n of names) {
+      const prev = db.people.find((x) => norm(x.name) === norm(n));
+      if (prev && personUsed(prev.id)) {
+        if (!refused.includes(prev.name)) refused.push(prev.name);
+        continue;
+      }
+      const p = addPerson(n, true);
+      if (!p.noVote) { p.noVote = true; marked.push(p.name); }
+    }
+    if (marked.length) log(`منع التصويت على: ${marked.join(' ، ')}`);
+    if (refused.length) log(`لم يمنع التصويت لورود الاسم في الأوراق أو المرشحين: ${refused.join(' ، ')}`);
+    save();
+    return { marked: marked.length, refused, total: names.length };
+  }
+
   if (route === 'POST /people/merge') {
     sup();
     const from = person(Number(body.from)) || bad('الاسم غير موجود', 404);
     const to = person(Number(body.to)) || bad('الاسم غير موجود', 404);
     if (from === to) bad('لا يمكن دمج الاسم في نفسه');
+    if (from.noVote && !to.noVote) bad(`«${from.name}» لا يمكن التصويت عليه: ادمج الاسم الآخر فيه`);
+    if (to.noVote && db.rounds.some((r) => r.candidates.includes(from.id))) bad(`«${from.name}» مرشح في جولة، و«${to.name}» لا يمكن التصويت عليه`);
     const swap = (ids) => ids.map((c) => (c === from.id ? to.id : c));
     for (const r of db.rounds) r.candidates = [...new Set(swap(r.candidates))];
     // A paper that had both spellings now has the same name twice: the duplicate
@@ -495,6 +529,12 @@ function handle(method, url, body, session, ip) {
       const { kept, dropped } = splitDuplicates(swap(b.choices));
       b.dropped = [...new Set([...wasDropped, ...dropped])];
       b.choices = kept.filter((c) => !b.dropped.includes(c));
+      // Merged into someone who cannot be voted for: the name leaves the paper.
+      if (to.noVote && (b.choices.includes(to.id) || b.dropped.includes(to.id))) {
+        b.choices = b.choices.filter((c) => c !== to.id);
+        b.dropped = b.dropped.filter((c) => c !== to.id);
+        b.ignored = (b.ignored || 0) + 1;
+      }
       if (!b.dropped.length) delete b.dropped;
       const r = db.rounds.find((x) => x.id === b.roundId);
       if (r && b.choices.length < r.min) {
@@ -516,6 +556,8 @@ function handle(method, url, body, session, ip) {
     const p = person(id) || bad('الاسم غير موجود', 404);
     if (method === 'PATCH') {
       const changes = [];
+      const noVote = body.noVote === undefined ? undefined : !!body.noVote;
+      if (noVote && !p.noVote && personUsed(p.id)) bad('لا يمكن منع التصويت على اسم ورد في أوراق التصويت أو في لائحة مرشحين');
       if (body.isMember !== undefined) {
         // Accepting or rejecting a name added by a team settles it.
         const was = { isMember: p.isMember, pending: p.pending };
@@ -523,6 +565,10 @@ function handle(method, url, body, session, ip) {
         delete p.pending;
         if (was.pending) changes.push(`${p.isMember ? 'مصادقة على اسم' : 'رفض اسم'}: ${p.name}`);
         else if (was.isMember !== p.isMember) changes.push(`${p.isMember ? 'اعتماد عضو' : 'إزالة العضوية'}: ${p.name}`);
+      }
+      if (noVote !== undefined && noVote !== !!p.noVote) {
+        if (noVote) { p.noVote = true; p.isMember = true; delete p.pending; } else delete p.noVote;
+        changes.push(`${noVote ? 'منع التصويت على' : 'السماح بالتصويت على'}: ${p.name}`);
       }
       if (body.name !== undefined) {
         const name = String(body.name).replace(/\s+/g, ' ').trim() || bad('الاسم فارغ');

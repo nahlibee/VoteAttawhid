@@ -19,7 +19,7 @@ const PUBLIC = path.join(__dirname, 'public');
 let db = {
   settings: { expected: 170, present: 0, supHash: '', supSalt: '' },
   people: [], // {id, name, isMember, noVote}: noVote = registered, but cannot be voted for
-  rounds: [], // {id, title, kind, mode, candidates, min, max, seats, threshold, status, published, void}
+  rounds: [], // {id, title, kind, mode, candidates, min, max, seats, threshold, status, published, void, archived}
   ballots: [], // {id, roundId, team, choices, at}
   sessions: {}, // token -> {role, team}
   teams: [], // {id, name, code}: created by the supervisor
@@ -169,12 +169,18 @@ function countsNow() {
 }
 
 function resultsFor(r) {
+  // An archived round shows the results saved when it was archived.
+  if (r.archived) return r.archived.results;
   return computeResults(r, db.ballots.filter((b) => b.roundId === r.id), db.people, r.frozen || countsNow());
 }
 
-function personUsed(id) {
-  return db.ballots.some((b) => b.choices.includes(id) || (b.dropped || []).includes(id))
-    || db.rounds.some((r) => r.candidates.includes(id));
+const archivedIds = () => new Set(db.rounds.filter((r) => r.archived).map((r) => r.id));
+
+// activeOnly: ignore archived rounds.
+function personUsed(id, activeOnly = false) {
+  const skip = activeOnly ? archivedIds() : new Set();
+  return db.ballots.some((b) => !skip.has(b.roundId) && (b.choices.includes(id) || (b.dropped || []).includes(id)))
+    || db.rounds.some((r) => !skip.has(r.id) && r.candidates.includes(id));
 }
 
 // Tells whether a paper is cancelled because a rejected name left it too short.
@@ -197,7 +203,7 @@ function paperText(b) {
 function allowedCandidates(kind, exceptId) {
   const source = { president: 'nomination', runoff: 'president' }[kind];
   if (!source) return null;
-  const prev = db.rounds.filter((r) => r.kind === source && r.id !== exceptId).sort((a, b) => b.id - a.id)[0];
+  const prev = db.rounds.filter((r) => r.kind === source && r.id !== exceptId && !r.archived).sort((a, b) => b.id - a.id)[0];
   if (!prev) return null;
   const ids = kind === 'president'
     ? resultsFor(prev).rows.filter((x) => x.status === 'elected' || x.status === 'tied').map((x) => x.id)
@@ -362,6 +368,7 @@ function handle(method, url, body, session, ip) {
   if (method === 'DELETE' && seg[0] === 'ballots') {
     any();
     const b = db.ballots.find((x) => x.id === id) || bad('الورقة غير موجودة', 404);
+    if (round(b.roundId).archived) bad('هذه الورقة في الأرشيف ولا يمكن تغييرها', 403);
     if (session.role !== 'supervisor') {
       if (b.team !== session.team) bad('لا يمكن حذف ورقة فريق آخر', 403);
       if (round(b.roundId).status !== 'open') bad('الجولة مغلقة', 403);
@@ -382,6 +389,7 @@ function handle(method, url, body, session, ip) {
   if (method === 'PATCH' && seg[0] === 'ballots' && id) {
     sup();
     const b = db.ballots.find((x) => x.id === id) || bad('الورقة غير موجودة', 404);
+    if (round(b.roundId).archived) bad('هذه الورقة في الأرشيف ولا يمكن تغييرها', 403);
     if (!b.deleteRequest) bad('لا يوجد طلب حذف لهذه الورقة');
     delete b.deleteRequest;
     b.deleteRejected = true;
@@ -402,18 +410,24 @@ function handle(method, url, body, session, ip) {
     const used = new Set();
     for (const b of db.ballots) [...b.choices, ...(b.dropped || [])].forEach((c) => used.add(c));
     for (const r of db.rounds) r.candidates.forEach((c) => used.add(c));
+    // Counts on screen are for the rounds in progress; the archive keeps its own.
+    const archived = archivedIds();
+    const live = db.ballots.filter((b) => !archived.has(b.roundId));
+    const inRounds = new Set();
+    for (const b of live) [...b.choices, ...(b.dropped || [])].forEach((c) => inRounds.add(c));
+    for (const r of db.rounds) if (!r.archived) r.candidates.forEach((c) => inRounds.add(c));
     return {
       settings: {
         expected: db.settings.expected, present: db.settings.present,
         absolute: majority(db.settings.expected), presentMajority: majority(db.settings.present),
       },
-      people: db.people.map((p) => ({ ...p, used: used.has(p.id), papers: db.ballots.filter((b) => b.choices.includes(p.id)).length })),
+      people: db.people.map((p) => ({ ...p, used: used.has(p.id), inRounds: inRounds.has(p.id), papers: live.filter((b) => b.choices.includes(p.id)).length })),
       teams: db.teams.map((t) => {
-        const mine = db.ballots.filter((b) => b.team === t.name);
+        const mine = live.filter((b) => b.team === t.name);
         const cancelled = mine.filter((b) => b.cancelled || isShort(b)).length;
-        return { ...t, ballots: mine.length - cancelled, cancelled, inUse: teamInUse(t.name) };
+        return { ...t, ballots: mine.length - cancelled, cancelled, hasPapers: db.ballots.some((b) => b.team === t.name), inUse: teamInUse(t.name) };
       }),
-      deleteRequests: db.ballots.filter((b) => b.deleteRequest)
+      deleteRequests: live.filter((b) => b.deleteRequest)
         .map((b) => ({ ...b, roundTitle: db.rounds.find((r) => r.id === b.roundId)?.title || '؟' })),
       rounds: db.rounds.map((r) => {
         const perTeam = {};
@@ -496,7 +510,7 @@ function handle(method, url, body, session, ip) {
     const refused = [];
     for (const n of names) {
       const prev = db.people.find((x) => norm(x.name) === norm(n));
-      if (prev && personUsed(prev.id)) {
+      if (prev && personUsed(prev.id, true)) {
         if (!refused.includes(prev.name)) refused.push(prev.name);
         continue;
       }
@@ -515,7 +529,7 @@ function handle(method, url, body, session, ip) {
     const to = person(Number(body.to)) || bad('الاسم غير موجود', 404);
     if (from === to) bad('لا يمكن دمج الاسم في نفسه');
     if (from.noVote && !to.noVote) bad(`«${from.name}» لا يمكن التصويت عليه: ادمج الاسم الآخر فيه`);
-    if (to.noVote && db.rounds.some((r) => r.candidates.includes(from.id))) bad(`«${from.name}» مرشح في جولة، و«${to.name}» لا يمكن التصويت عليه`);
+    if (to.noVote && db.rounds.some((r) => !r.archived && r.candidates.includes(from.id))) bad(`«${from.name}» مرشح في جولة، و«${to.name}» لا يمكن التصويت عليه`);
     const swap = (ids) => ids.map((c) => (c === from.id ? to.id : c));
     for (const r of db.rounds) r.candidates = [...new Set(swap(r.candidates))];
     // A paper that had both spellings now has the same name twice: the duplicate
@@ -530,7 +544,7 @@ function handle(method, url, body, session, ip) {
       b.dropped = [...new Set([...wasDropped, ...dropped])];
       b.choices = kept.filter((c) => !b.dropped.includes(c));
       // Merged into someone who cannot be voted for: the name leaves the paper.
-      if (to.noVote && (b.choices.includes(to.id) || b.dropped.includes(to.id))) {
+      if (to.noVote && !round(b.roundId).archived && (b.choices.includes(to.id) || b.dropped.includes(to.id))) {
         b.choices = b.choices.filter((c) => c !== to.id);
         b.dropped = b.dropped.filter((c) => c !== to.id);
         b.ignored = (b.ignored || 0) + 1;
@@ -557,7 +571,7 @@ function handle(method, url, body, session, ip) {
     if (method === 'PATCH') {
       const changes = [];
       const noVote = body.noVote === undefined ? undefined : !!body.noVote;
-      if (noVote && !p.noVote && personUsed(p.id)) bad('لا يمكن منع التصويت على اسم ورد في أوراق التصويت أو في لائحة مرشحين');
+      if (noVote && !p.noVote && personUsed(p.id, true)) bad('لا يمكن منع التصويت على اسم ورد في أوراق التصويت أو في لائحة مرشحين');
       if (body.isMember !== undefined) {
         // Accepting or rejecting a name added by a team settles it.
         const was = { isMember: p.isMember, pending: p.pending };
@@ -607,6 +621,27 @@ function handle(method, url, body, session, ip) {
       const isShort = shortChecker();
       return db.ballots.filter((b) => b.roundId === r.id).map((b) => (isShort(b) ? { ...b, short: true } : b));
     }
+    if (method === 'POST' && seg[2] === 'restore') {
+      if (!r.archived) bad('هذه الجولة ليست في الأرشيف');
+      const written = db.ballots.filter((b) => b.roundId === r.id).flatMap((b) => [...b.choices, ...(b.dropped || [])]);
+      const blocked = [...new Set([...r.candidates, ...written])].map(person).filter((p) => p?.noVote);
+      if (blocked.length) bad(`لا يمكن استرجاع الجولة: لا يمكن التصويت على ${blocked.map((p) => p.name).join(' ، ')}`);
+      delete r.archived;
+      log(`استرجاع الجولة من الأرشيف: ${r.title}`);
+      save();
+      return r;
+    }
+    if (r.archived) bad('هذه الجولة في الأرشيف: استرجعها أولا', 403);
+    // Rounds are never erased: the round, its papers and its results stay saved.
+    if (method === 'POST' && seg[2] === 'archive') {
+      if (r.status === 'open') { r.frozen = countsNow(); r.status = 'closed'; }
+      r.published = false;
+      const papers = db.ballots.filter((b) => b.roundId === r.id).length;
+      r.archived = { at: Date.now(), by: session.team, papers, results: resultsFor(r) };
+      log(`أرشفة الجولة: ${r.title} مع ${papers} ورقة`);
+      save();
+      return r;
+    }
     if (method === 'PATCH') {
       const changes = [];
       if (body.status !== undefined) {
@@ -645,14 +680,6 @@ function handle(method, url, body, session, ip) {
       changes.forEach(log);
       save();
       return r;
-    }
-    if (method === 'DELETE') {
-      const papers = db.ballots.filter((b) => b.roundId === r.id).length;
-      log(`حذف الجولة: ${r.title} مع ${papers} ورقة`);
-      db.rounds = db.rounds.filter((x) => x !== r);
-      db.ballots = db.ballots.filter((b) => b.roundId !== r.id);
-      save();
-      return { ok: true };
     }
   }
 

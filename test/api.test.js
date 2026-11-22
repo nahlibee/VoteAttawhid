@@ -160,7 +160,7 @@ describe('API', () => {
     const calls = [
       ['GET', '/admin/state'], ['PUT', '/settings', { expected: 5 }], ['POST', '/people/import', { text: 'x y z' }],
       ['POST', '/rounds', { title: 't', mode: 'open', min: 1, max: 1, seats: 1 }], ['PATCH', '/rounds/1', { published: true }],
-      ['DELETE', '/rounds/1'], ['PATCH', '/people/1', { isMember: true }], ['DELETE', '/people/1'],
+      ['POST', '/rounds/1/archive'], ['POST', '/rounds/1/restore'], ['PATCH', '/people/1', { isMember: true }], ['DELETE', '/people/1'],
       ['POST', '/people/merge', { from: 1, to: 2 }], ['GET', '/rounds/1/ballots'],
       ['POST', '/teams'], ['POST', '/teams/1/code'], ['DELETE', '/teams/1'], ['PATCH', '/ballots/1', {}], ['GET', '/history'],
     ];
@@ -561,11 +561,11 @@ describe('API', () => {
     assert.equal(ok.status, 200);
     // Editing a president round is held to the same rule.
     assert.equal((await api('PATCH', `/rounds/${ok.data.id}`, { config: { ...base, candidates: [1, 5] } }, sup)).status, 400);
-    await api('DELETE', `/rounds/${ok.data.id}`, undefined, sup);
+    await api('POST', `/rounds/${ok.data.id}/archive`, undefined, sup);
     // Bureau rounds are free: the president proposes any member.
     const bureau = await api('POST', '/rounds', { kind: 'bureau', title: 'مكتب', mode: 'list', candidates: [4, 5, 8], min: 1, max: 3, seats: 3, threshold: 'absolute' }, sup);
     assert.equal(bureau.status, 200);
-    await api('DELETE', `/rounds/${bureau.data.id}`, undefined, sup);
+    await api('POST', `/rounds/${bureau.data.id}/archive`, undefined, sup);
   });
 
   test('A32 president vote: one name only, among the candidates only', async () => {
@@ -611,7 +611,7 @@ describe('API', () => {
     const r = await roundOf(id);
     assert.equal(r.results.valid, 4);
     assert.equal(r.results.rows.some((x) => x.id === 7), false, 'the outside name never appears in the results');
-    assert.equal((await api('DELETE', `/rounds/${id}`, undefined, sup)).status, 200);
+    assert.equal((await api('POST', `/rounds/${id}/archive`, undefined, sup)).status, 200);
     await api('PATCH', `/rounds/${presId}`, { status: 'open' }, sup);
   });
 
@@ -621,7 +621,7 @@ describe('API', () => {
     assert.equal((await api('PATCH', `/rounds/${r.id}`, { config }, sup)).status, 200);
     const now = await roundOf(r.id);
     assert.deepEqual([now.title, now.max, now.seats, now.threshold, now.candidates.length], ['معدلة', 2, 2, 'present', 3]);
-    assert.equal((await api('DELETE', `/rounds/${r.id}`, undefined, sup)).status, 200);
+    assert.equal((await api('POST', `/rounds/${r.id}/archive`, undefined, sup)).status, 200);
   });
 
   test('A34 president: 85 votes is not enough, the 86th elects', async () => {
@@ -658,7 +658,7 @@ describe('API', () => {
     assert.match(bad.data.error, /«التصويت»/);
     const ok = await api('POST', '/rounds', { ...base, candidates: [1, 2] }, sup);
     assert.equal(ok.status, 200);
-    await api('DELETE', `/rounds/${ok.data.id}`, undefined, sup);
+    await api('POST', `/rounds/${ok.data.id}/archive`, undefined, sup);
   });
 
   test('A36b changing the present count affects rounds in progress only; a closed round keeps its counts', async () => {
@@ -689,7 +689,7 @@ describe('API', () => {
     a = await roundOf(done);
     assert.equal(a.frozen, undefined);
     assert.equal(a.results.threshold, 61);
-    for (const id of [done, live]) await api('DELETE', `/rounds/${id}`, undefined, sup);
+    for (const id of [done, live]) await api('POST', `/rounds/${id}/archive`, undefined, sup);
     await api('PUT', '/settings', { present: 160 }, sup);
   });
 
@@ -730,11 +730,17 @@ describe('API', () => {
     assert.ok(fs.readdirSync(dir).some((f) => f.startsWith('vote.backup-')));
   });
 
-  test('A41 deleting a round removes its papers and its public result', async () => {
-    assert.equal((await api('DELETE', `/rounds/${presId}`, undefined, sup)).status, 200);
-    assert.equal((await api('GET', `/rounds/${presId}/ballots`, undefined, sup)).status, 404);
+  test('A41 archiving a round keeps its papers and results, and takes it off the public page', async () => {
+    const before = await roundOf(presId);
+    const papers = (await api('GET', `/rounds/${presId}/ballots`, undefined, sup)).data.length;
+    assert.ok(papers > 0);
+    assert.equal((await api('DELETE', `/rounds/${presId}`, undefined, sup)).status, 404, 'a round cannot be erased');
+    assert.equal((await api('POST', `/rounds/${presId}/archive`, undefined, sup)).status, 200);
+    assert.equal((await api('GET', `/rounds/${presId}/ballots`, undefined, sup)).data.length, papers);
     assert.equal((await api('GET', '/public')).data.rounds.some((r) => r.id === presId), false);
-    assert.equal((await state()).rounds.some((r) => r.id === presId), false);
+    const kept = await roundOf(presId);
+    assert.deepEqual([!!kept.archived, kept.archived.papers, kept.published], [true, papers, false]);
+    assert.deepEqual(kept.results.rows, before.results.rows);
     assert.equal((await roundOf(nomId)).results.valid, 8, 'other rounds are untouched');
   });
 });
@@ -857,7 +863,7 @@ describe('Rules added after the logic review', () => {
   };
   const finish = async (id) => {
     await api('PATCH', `/rounds/${id}`, { status: 'closed' }, sup);
-    await api('DELETE', `/rounds/${id}`, undefined, sup);
+    await api('POST', `/rounds/${id}/archive`, undefined, sup);
   };
   const FREE = { kind: 'custom', title: 'حرة', mode: 'open', min: 1, max: 5, seats: 5, threshold: 'none' };
 
@@ -940,7 +946,7 @@ describe('Rules added after the logic review', () => {
       /طلب حذف الورقة #\d+ \(الفريق 1، سجل\): أحمد العلوي ، محمد بنعلي/, /رفض طلب حذف الورقة/, /قبول طلب حذف الورقة #\d+/,
       /الأوراق الملغاة في «سجل»: 0 ← 3/, /الأوراق الملغاة في «سجل»: 3 ← 5/, /نشر نتيجة الجولة: سجل/,
       /العدد المقرر حضورهم: 170 ← 100/, /عدد الحاضرين: 0 ← 90/, /رمز جديد لـالفريق 1/,
-      /إغلاق الجولة: سجل \(1 صحيحة، 5 ملغاة\)/, /حذف الجولة: سجل مع 1 ورقة/, /دخول من الجهاز 127\.0\.0\.1/,
+      /إغلاق الجولة: سجل \(1 صحيحة، 5 ملغاة\)/, /أرشفة الجولة: سجل مع 1 ورقة/, /دخول من الجهاز 127\.0\.0\.1/,
     ]) assert.match(text, pattern);
     assert.ok(items.every((x) => x.at && x.who), 'each line has a time and an author');
     assert.ok(items[0].at >= items[items.length - 1].at, 'newest first');
@@ -965,7 +971,7 @@ describe('Rules added after the logic review', () => {
     assert.equal((await api('PATCH', `/rounds/${b.id}`, { status: 'open' }, sup)).status, 200);
     assert.equal((await api('PATCH', `/rounds/${a}`, { status: 'open' }, sup)).status, 400, 'nor can a closed round be reopened');
     await finish(b.id);
-    await api('DELETE', `/rounds/${a}`, undefined, sup);
+    await api('POST', `/rounds/${a}/archive`, undefined, sup);
   });
 
   test('A48 a bureau re-vote can have one candidate; other rounds still need two', async () => {
@@ -974,7 +980,7 @@ describe('Rules added after the logic review', () => {
     assert.equal(r.status, 200);
     assert.equal((await api('POST', '/rounds', { ...one, kind: 'bureau2', candidates: [] }, sup)).status, 400);
     for (const kind of ['president', 'runoff', 'bureau']) assert.equal((await api('POST', '/rounds', { ...one, kind }, sup)).status, 400, kind);
-    await api('DELETE', `/rounds/${r.data.id}`, undefined, sup);
+    await api('POST', `/rounds/${r.data.id}/archive`, undefined, sup);
   });
 
   test('A49 a name kept only as a duplicate on a paper cannot be deleted', async () => {
@@ -983,7 +989,7 @@ describe('Rules added after the logic review', () => {
     assert.equal((await state()).people.find((p) => p.id === 8).used, true);
     assert.equal((await api('DELETE', '/people/8', undefined, sup)).status, 400);
     await finish(id);
-    assert.equal((await api('DELETE', '/people/8', undefined, sup)).status, 200, 'free again once the paper is gone');
+    assert.equal((await api('DELETE', '/people/8', undefined, sup)).status, 400, 'an archived paper still needs the name');
   });
 
   const personNamed = async (name) => (await state()).people.find((p) => p.name === name);
@@ -1047,7 +1053,59 @@ describe('Rules added after the logic review', () => {
     await finish(id);
     const c = (await api('POST', '/rounds', { kind: 'custom', title: 'مرشحون', mode: 'list', candidates: [3, 4], min: 1, max: 1, seats: 1, threshold: 'none' }, sup)).data;
     assert.equal((await api('POST', '/people/merge', { from: 3, to: blocked }, sup)).status, 400, 'a candidate cannot become blocked');
-    await api('DELETE', `/rounds/${c.id}`, undefined, sup);
+    await api('POST', `/rounds/${c.id}/archive`, undefined, sup);
+  });
+
+  test('A54 an archived round is read-only, keeps its results, survives a restart and can be restored', async () => {
+    const z = (await api('POST', '/people', { name: 'اسم في الأرشيف' }, team)).data;
+    const id = await open({ ...FREE, title: 'أرشيف' });
+    const a = (await api('POST', '/ballots', { roundId: id, choices: [z.id, 1] }, team)).data;
+    await api('POST', '/ballots', { roundId: id, choices: [2] }, team);
+    await api('DELETE', `/ballots/${a.id}`, undefined, team);
+    await api('PATCH', `/rounds/${id}`, { published: true }, sup);
+    assert.equal((await api('POST', `/rounds/${id}/archive`, undefined, sup)).status, 200);
+    const saved = await roundOf(id);
+    assert.deepEqual([saved.status, saved.published, !!saved.frozen], ['closed', false, true], 'an open round is closed');
+    assert.equal((await state()).deleteRequests.length, 0, 'no decision is asked on an archived paper');
+    assert.equal((await api('POST', '/ballots', { roundId: id, choices: [3] }, team)).status, 400);
+    assert.equal((await api('DELETE', `/ballots/${a.id}`, undefined, sup)).status, 403);
+    assert.equal((await api('PATCH', `/ballots/${a.id}`, {}, sup)).status, 403);
+    for (const body of [{ status: 'open' }, { published: true }, { void: 3 }]) assert.equal((await api('PATCH', `/rounds/${id}`, body, sup)).status, 403);
+    assert.equal((await api('POST', `/rounds/${id}/archive`, undefined, sup)).status, 403);
+    // Rejecting a name later does not change what the archive shows.
+    await api('PATCH', `/people/${z.id}`, { isMember: false }, sup);
+    assert.deepEqual((await roundOf(id)).results, saved.results);
+    await srv.stop();
+    srv = await startServer(dir);
+    assert.deepEqual((await roundOf(id)).results, saved.results, 'kept after a restart');
+    assert.equal((await api('POST', `/rounds/${id}/restore`, undefined, sup)).status, 200);
+    const back = await roundOf(id);
+    assert.deepEqual([back.archived, back.status, back.published], [undefined, 'closed', false]);
+    assert.equal((await api('POST', `/rounds/${id}/restore`, undefined, sup)).status, 400);
+    const text = (await api('GET', '/history', undefined, sup)).data.map((x) => x.text).join('\n');
+    assert.match(text, /أرشفة الجولة: أرشيف مع 2 ورقة/);
+    assert.match(text, /استرجاع الجولة من الأرشيف: أرشيف/);
+    await finish(id);
+  });
+
+  test('A55 an archived round does not affect teams or the next round; a blocked name prevents its restore', async () => {
+    const name = (await api('POST', '/people', { name: 'يمنع بعد الأرشفة', isMember: true }, sup)).data;
+    const id = await open({ kind: 'nomination', title: 'ترشيح قديم', mode: 'open', min: 1, max: 1, seats: 1, threshold: 'none' });
+    await api('POST', '/ballots', { roundId: id, choices: [name.id] }, team);
+    await finish(id);
+    const s = await state();
+    assert.deepEqual([s.teams[0].ballots, s.teams[0].hasPapers], [0, true]);
+    assert.equal((await api('DELETE', '/teams/1', undefined, sup)).status, 400, 'its name is kept on the archived papers');
+    const next = await api('POST', '/rounds', { kind: 'president', title: 'رئيس', mode: 'list', candidates: [1, 3], min: 1, max: 1, seats: 1, threshold: 'absolute' }, sup);
+    assert.equal(next.status, 200, 'the archived nomination does not limit the candidates');
+    await api('POST', `/rounds/${next.data.id}/archive`, undefined, sup);
+    assert.equal((await api('PATCH', `/people/${name.id}`, { noVote: true }, sup)).status, 200, 'only an archived paper has the name');
+    const refused = await api('POST', `/rounds/${id}/restore`, undefined, sup);
+    assert.equal(refused.status, 400);
+    assert.match(refused.data.error, /يمنع بعد الأرشفة/);
+    await api('PATCH', `/people/${name.id}`, { noVote: false }, sup);
+    assert.equal((await api('POST', `/rounds/${id}/restore`, undefined, sup)).status, 200);
+    await api('POST', `/rounds/${id}/archive`, undefined, sup);
   });
 });
 

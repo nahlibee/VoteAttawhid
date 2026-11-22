@@ -191,7 +191,7 @@ Expected last lines: `pass 126`, `fail 0`. It takes about one second. The tests 
 | A38 | N/F | Load the pages; ask for files outside the public folder | Served / not served |
 | A39 | N | Codes in the data sent to browsers | Supervisor code never present; team codes sent to the supervisor only |
 | A40 | N | Stop and restart the server | Same data, logins kept, backup file created |
-| A41 | N | Delete a round | Its papers and public result are gone, other rounds intact |
+| A41 | N | Archive a round | Papers and results kept, off the public page, other rounds intact; a round cannot be erased |
 | A42 | A | Data saved by the earlier version (one shared team code, closed rounds without frozen counts) | Loads; each team keeps its papers and gets its own code, saved across restarts; the shared code and old team logins stop working; old closed rounds are frozen with the counts in force |
 | A42b | A | Saved data with two logins for one team | Only the latest stays |
 | A43 | F/A | 5 wrong team codes from one device | Even the right code waits; supervisor and other devices are not affected; allowed again after the wait; recorded in the history |
@@ -205,6 +205,8 @@ Expected last lines: `pass 126`, `fail 0`. It takes about one second. The tests 
 | A51 | N/F | Write a blocked name on a paper, or make it a candidate | Removed from the paper, which counts for the others or is refused if too short; candidate refused |
 | A52 | F | Block a name already on a paper | Refused and reported; its votes do not change |
 | A53 | N/F | Merge into a blocked name; merge a blocked name away; merge a candidate into it | Name leaves the papers / refused / refused |
+| A54 | N/F | Archive an open round, try to change it, restart, restore | Closed and unpublished; every change refused; results unchanged; restored without being published |
+| A55 | N/F | Archived round with teams, next round and a name blocked afterwards | Not in team counts or candidate limits; restore refused while a name on it is blocked |
 | H01 | N | Start with a certificate | Pages answer in HTTPS |
 | H02 | A | Open the `http://` address | Redirected to `https://` on the same port |
 | H03 | N | Setup and login over HTTPS | Work |
@@ -265,7 +267,7 @@ Do these in a browser on the event laptops. Write OK or KO in the last column. P
 | M39 | «الأوراق» | Click | List of papers with number and team | |
 | M40 | «حذف» (paper, in that list) | Confirm | Paper removed, totals drop | |
 | M41 | «إغلاق» (papers list) | Click | Window closes | |
-| M42 | «حذف» (round) | Cancel the confirmation, then confirm | Nothing; then round and its papers removed | |
+| M42 | «أرشفة» (round) | Cancel the confirmation, then confirm | Nothing; then the round moves to «الأرشيف» with its papers | |
 | M43 | «إنشاء الجولة التالية» | After a nomination with papers; type a name that was not retained | Window opens with the retained candidates filled in, label «من المحتفظ بهم في …»; the name is not offered | |
 | M44 | «طباعة النتائج» | Click | Print preview shows results without buttons | |
 | M45 | Live update | Leave the rounds tab open while a team enters papers | Totals change within 3 seconds, without reloading | |
@@ -273,6 +275,7 @@ Do these in a browser on the event laptops. Write OK or KO in the last column. P
 | M63 | «رمز جديد» (teams tab) | Confirm on a logged-in team | The team is logged out; old code refused; new code works | |
 | M64 | «حذف» (teams tab) | On a team without papers; look at a team with papers | Removed after confirmation; no delete button | |
 | M65 | Notice «طلبات حذف أوراق», «قبول الحذف» / «رفض» | A team asks to delete a paper | Within 3 s, on any tab: red message and notice with the paper, team and round. Accept removes it; reject keeps it counted | |
+| M67 | Tab «الأرشيف» and «استرجاع» | Open it after archiving a round; view its papers; restore it | Results shown, papers read-only; the round returns unpublished | |
 | M66 | Tab «السجل» | Open it after some changes | Changes listed, newest first, with time and author | |
 
 ### Counting team page (`/team`)

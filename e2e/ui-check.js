@@ -847,18 +847,18 @@ const PREFIX = { [A]: 'احم', [B]: 'محم', [C]: 'فاط', [D]: 'يوس', [E]
     await sup.click('button', 'طباعة النتائج');
     await sup.waitFor(`__log.includes('print')`, 'print called');
   }, [sup]);
-  await check('M42', 'Delete a round: cancel keeps it, confirm removes it', async () => {
+  await check('M42', 'Archive a round: cancel keeps it, confirm moves it to the archive', async () => {
     await sup.click('button', '＋ جولة جديدة');
     await sup.fill('dialog input[type=text]', 'جولة للحذف');
     await sup.click('button', 'حفظ');
     await waitCard('جولة للحذف', 'لم تفتح بعد');
     await sup.answers({ confirm: [false] });
-    await clickInCard('جولة للحذف', 'حذف');
+    await clickInCard('جولة للحذف', 'أرشفة');
     await sleep(400);
-    assert(await sup.ev(`!!${card('جولة للحذف')}`), 'deleted although cancelled');
+    assert(await sup.ev(`!!${card('جولة للحذف')}`), 'archived although cancelled');
     await sup.answers({ confirm: [true] });
-    await clickInCard('جولة للحذف', 'حذف');
-    await sup.toast('تم الحذف');
+    await clickInCard('جولة للحذف', 'أرشفة');
+    await sup.toast('تم نقل الجولة إلى الأرشيف');
     await sup.waitFor(`!${card('جولة للحذف')}`, 'gone');
   }, [sup]);
 

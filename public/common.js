@@ -186,7 +186,7 @@ function nextRound(r) {
 function allowedCandidates(rounds, kind, exceptId) {
   const source = { president: 'nomination', runoff: 'president' }[kind];
   if (!source) return null;
-  const prev = rounds.filter((r) => r.kind === source && r.id !== exceptId).sort((a, b) => b.id - a.id)[0];
+  const prev = rounds.filter((r) => r.kind === source && r.id !== exceptId && !r.archived).sort((a, b) => b.id - a.id)[0];
   if (!prev) return null;
   const ids = kind === 'president'
     ? prev.results.rows.filter((x) => x.status === 'elected' || x.status === 'tied').map((x) => x.id)

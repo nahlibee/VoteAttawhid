@@ -17,6 +17,7 @@
     <button data-tab="rounds">الجولات والنتائج</button>
     <button data-tab="people">لائحة الأعضاء</button>
     <button data-tab="teams">فرق الفرز</button>
+    <button data-tab="archive">الأرشيف</button>
     <button data-tab="history">السجل</button>
     <button data-tab="settings">الإعدادات</button>
   </div>
@@ -145,7 +146,7 @@ async function refresh(force) {
     $('#tabs').hidden = false;
     $('#logout').hidden = false;
     // Live refresh only touches the tabs without forms to fill, so typing is never interrupted.
-    if (force || (changed && ['rounds', 'teams', 'history'].includes(tab) && !app.contains(document.activeElement))) render();
+    if (force || (changed && ['rounds', 'teams', 'archive', 'history'].includes(tab) && !app.contains(document.activeElement))) render();
   } catch (err) {
     if (err.status === 401) { setToken(null); showLogin(); }
   }
@@ -153,13 +154,14 @@ async function refresh(force) {
 
 function render() {
   for (const b of $('#tabs').children) b.classList.toggle('on', b.dataset.tab === tab);
-  ({ rounds: renderRounds, people: renderPeople, teams: renderTeams, history: renderHistory, settings: renderSettings })[tab]();
+  ({ rounds: renderRounds, people: renderPeople, teams: renderTeams, archive: renderArchive, history: renderHistory, settings: renderSettings })[tab]();
 }
 
 // ---------- rounds ----------
 function renderRounds() {
   const s = state.settings;
   const warn = !s.present;
+  const rounds = state.rounds.filter((r) => !r.archived);
   app.replaceChildren(
     h('div', { class: 'card noprint' },
       h('div', { class: 'row' },
@@ -180,7 +182,7 @@ function renderRounds() {
           h('div', { class: 'muted' }, `الأسماء في اللائحة: ${state.people.length} (منهم ${state.people.filter((p) => p.isMember).length} عضوا)`)),
         h('button', { class: 'primary', onclick: () => roundDialog() }, '＋ جولة جديدة'),
         h('button', { onclick: () => window.print() }, 'طباعة النتائج'))),
-    ...(state.rounds.length ? state.rounds.map(roundCard) : [h('div', { class: 'card' }, h('p', { class: 'muted' },
+    ...(rounds.length ? rounds.map(roundCard) : [h('div', { class: 'card' }, h('p', { class: 'muted' },
       'لا توجد أي جولة. ابدأ بإدخال لائحة الأعضاء وعدد الحاضرين، ثم أنشئ الجولة الأولى (ترشيح الأسماء لرئاسة الجهة).'))]));
 }
 
@@ -206,9 +208,9 @@ function roundCard(r) {
         h('button', { onclick: () => patch({ published: !r.published }, r.published ? 'تم إخفاء النتيجة' : 'تم نشر النتيجة') }, r.published ? 'إخفاء عن العموم' : 'نشر النتيجة للعموم'),
         !(res.valid + res.voidTeams) && h('button', { onclick: () => roundDialog(r) }, 'تعديل'),
         h('button', { onclick: () => ballotsDialog(r) }, 'الأوراق'),
-        h('button', { class: 'danger', onclick: () => {
-          if (confirm(`حذف الجولة «${r.title}» مع جميع أوراقها (${res.valid})؟ لا يمكن التراجع.`)) act(() => api('DELETE', '/rounds/' + r.id), 'تم الحذف');
-        } }, 'حذف'))),
+        h('button', { onclick: () => {
+          if (confirm(`نقل الجولة «${r.title}» مع أوراقها (${res.valid + res.voidTeams}) إلى الأرشيف؟ تغلق إذا كانت مفتوحة وتختفي من النتائج العامة، ويمكن استرجاعها.`)) act(() => api('POST', `/rounds/${r.id}/archive`), 'تم نقل الجولة إلى الأرشيف');
+        } }, 'أرشفة'))),
     h('p', { class: 'muted' },
       `${r.mode === 'open' ? 'ترشيح حر من اللائحة' : `${r.candidates.length} مرشحين`} · كل ورقة: ${r.min === r.max ? r.min : `${r.min} إلى ${r.max}`} · المقاعد: ${r.seats} · ${THRESHOLDS[r.threshold]}`),
     h('div', { class: 'row noprint', style: 'margin-bottom:10px' },
@@ -310,11 +312,30 @@ async function ballotsDialog(r) {
         b.ignored && h('span', { class: 'badge warn' }, `${r.mode === 'open' ? 'أسماء لا يمكن التصويت عليها' : 'أسماء خارج اللائحة لا تحتسب'}: ${b.ignored}`),
         b.deleteRequest && h('span', { class: 'badge warn' }, 'طلب حذف'),
         b.short && h('span', { class: 'badge warn' }, 'ملغاة: بقي أقل من الحد بعد رفض اسم')),
-      h('td', {}, h('button', { class: 'small danger', onclick: () => {
+      h('td', {}, !r.archived && h('button', { class: 'small danger', onclick: () => {
         if (confirm('حذف هذه الورقة؟')) act(async () => { await api('DELETE', '/ballots/' + b.id); dlg.close(); }, 'تم حذف الورقة');
       } }, 'حذف'))))))),
     h('p', {}, h('button', { onclick: () => dlg.close() }, 'إغلاق')));
   dlg.showModal();
+}
+
+// ---------- archive ----------
+function renderArchive() {
+  const list = state.rounds.filter((r) => r.archived).sort((a, b) => b.archived.at - a.archived.at);
+  app.replaceChildren(h('div', { class: 'card' },
+    h('h2', {}, `الأرشيف: ${list.length}`),
+    h('p', { class: 'muted' }, 'الجولات المؤرشفة محفوظة بأوراقها ونتائجها كما كانت عند الأرشفة. لا يمكن تعديلها، ولا تظهر للفرق أو في النتائج العامة.'),
+    !list.length && h('p', { class: 'muted' }, 'لا توجد أي جولة في الأرشيف.')),
+    ...list.map((r) => h('section', { class: 'card' },
+      h('div', { class: 'row' },
+        h('h2', { class: 'grow' }, r.title, h('span', { class: 'badge' }, 'مؤرشفة')),
+        h('div', { class: 'row noprint' },
+          h('button', { onclick: () => ballotsDialog(r) }, 'الأوراق'),
+          h('button', { class: 'primary', onclick: () => {
+            if (confirm(`استرجاع الجولة «${r.title}»؟ تعود إلى الجولات دون نشر نتيجتها.`)) act(() => api('POST', `/rounds/${r.id}/restore`), 'تم استرجاع الجولة');
+          } }, 'استرجاع'))),
+      h('p', { class: 'muted' }, `أرشفت في ${new Date(r.archived.at).toLocaleString('fr-MA', { dateStyle: 'short', timeStyle: 'short' })} · ${r.archived.papers} ورقة`),
+      resultsView(r, r.results))));
 }
 
 // ---------- people ----------
@@ -334,7 +355,7 @@ function renderPeople() {
         p.noVote && h('span', { class: 'badge warn' }, 'لا يمكن التصويت عليه')),
       h('td', { class: 'row', style: 'justify-content:flex-end' },
         p.noVote && h('button', { class: 'small', onclick: () => act(() => api('PATCH', '/people/' + p.id, { noVote: false }), 'يمكن التصويت عليه الآن') }, 'السماح بالتصويت عليه'),
-        !p.noVote && !p.used && h('button', { class: 'small', onclick: () => {
+        !p.noVote && !p.inRounds && h('button', { class: 'small', onclick: () => {
           if (confirm(`منع التصويت على «${p.name}»؟ يبقى العدد المقرر وعدد الحاضرين كما هما.`)) act(() => api('PATCH', '/people/' + p.id, { noVote: true }), 'لا يمكن التصويت عليه الآن');
         } }, 'منع التصويت عليه'),
         !p.isMember && h('button', { class: 'small primary', onclick: () => act(() => api('PATCH', '/people/' + p.id, { isMember: true }), 'تم اعتماده كعضو، وأصواته تحتسب الآن') }, 'اعتماده كعضو'),
@@ -430,7 +451,7 @@ function renderTeams() {
         h('button', { class: 'small', onclick: () => {
           if (confirm(`إنشاء رمز جديد لـ«${t.name}»؟ يتوقف الرمز الحالي ويخرج الجهاز المفتوح، ويمكن للفريق الدخول من جهاز آخر.`)) act(() => api('POST', `/teams/${t.id}/code`), 'تم إنشاء رمز جديد');
         } }, 'رمز جديد'),
-        !(t.ballots + t.cancelled) && h('button', { class: 'small danger', onclick: () => {
+        !t.hasPapers && h('button', { class: 'small danger', onclick: () => {
           if (confirm(`حذف «${t.name}»؟`)) act(() => api('DELETE', '/teams/' + t.id), 'تم حذف الفريق');
         } }, 'حذف')))))))
       : h('p', { class: 'muted' }, 'لا يوجد أي فريق بعد.')));

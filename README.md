@@ -94,6 +94,8 @@ creates a certificate for the laptop's current addresses in `certs/`; the app th
 
 `./start.sh` starts the app, opens the firewall port (firewalld) while it runs, closes it on exit, and keeps the laptop awake.
 
+On Windows, double-click `start.cmd` instead. It does the same: Windows asks once for permission to open the port to the local network, and the port closes and the sleep settings come back when the app stops, even if the window is closed. If Windows asks whether to allow Node.js on the network, click Allow. To set `PORT` or `BACKUP_DIR`, run `set BACKUP_DIR=E:\` in a command prompt, then `start.cmd` from the same prompt.
+
 ## Tests
 
 ```bash

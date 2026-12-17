@@ -54,10 +54,23 @@ if (fs.existsSync(FILE)) {
   }
 }
 
+// On Windows an antivirus or the search indexer can hold the file for a moment and
+// make the swap fail; waiting a little and trying again lets the save go through.
+function renameRetrying(from, to) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return fs.renameSync(from, to);
+    } catch (e) {
+      if (process.platform !== 'win32' || attempt > 10 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 * attempt);
+    }
+  }
+}
+
 function save() {
   const tmp = FILE + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(db));
-  fs.renameSync(tmp, FILE);
+  renameRetrying(tmp, FILE);
 }
 
 const hash = (code, salt) => crypto.scryptSync(String(code), salt, 32).toString('hex');

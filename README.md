@@ -4,13 +4,72 @@ Web app for counting the paper votes of the regional general assembly: election 
 
 ## Start it
 
-Needs [Node.js](https://nodejs.org) 18 or newer. Nothing else to install.
+The app runs on one laptop, the **server**. The other laptops only need a browser: they open the app by its address over the Wi-Fi, without internet.
 
-```bash
-node server.js
+### 1. Install, once, on the server laptop
+
+**Windows**
+
+1. Install Node.js: on [nodejs.org](https://nodejs.org), download the **LTS** version, run the installer and keep the default choices.
+2. Get the app: on [github.com/nahlibee/VoteAttawhid](https://github.com/nahlibee/VoteAttawhid), press **Code**, then **Download ZIP**. Right-click the downloaded file, choose **Extract All**, and put the folder somewhere easy to find, such as the Desktop. Do not run the app from inside the ZIP.
+
+**Linux**
+
+1. Install Node.js 18 or newer with the system's package manager, for example `sudo pacman -S nodejs` (Arch) or `sudo apt install nodejs` (Ubuntu 24.04 and later). Check with `node --version`. If it shows a version below 18, install from [nodejs.org](https://nodejs.org) instead.
+2. Get the app:
+
+   ```bash
+   git clone https://github.com/nahlibee/VoteAttawhid.git
+   cd VoteAttawhid
+   ```
+
+Nothing else to install: the app has no other dependencies. To update it later, run `git pull` in the folder (Linux), or download the ZIP again and copy your `data` folder into the new one (Windows).
+
+### 2. Start the app
+
+- **Windows:** double-click `start.cmd` in the app folder. If Windows says the file comes from the internet, choose **Run**. Windows then asks permission to change the firewall: choose **Yes**. If it later asks whether to allow Node.js on the network, choose **Allow**.
+- **Linux:** in the app folder, run `./start.sh`. It may ask for your password to open the firewall port.
+
+Both scripts open the app's port (3000) to the local network while it runs, keep the laptop awake even with the lid closed, and undo both when the app stops. `node server.js` also starts the app, but without these.
+
+The window then shows the addresses:
+
+```
+Vote counting app is running.
+  This computer:  http://localhost:3000
+  Other computers: http://192.168.1.20:3000
 ```
 
-The terminal prints the addresses to open. Three pages:
+Keep this window open during the whole vote: closing it stops the app.
+
+### 3. Choose the supervisor code, right away
+
+On the server laptop, open `http://localhost:3000/admin` and choose the supervisor code (at least 6 characters). Do this before anyone else connects: the first person to open `/admin` chooses the code.
+
+### 4. Connect the other laptops
+
+1. Connect every laptop, the server included, to the same Wi-Fi router.
+2. Start the app on the server laptop (step 2) **after** it is connected to the router, so the address shown is the router's one.
+3. On each team laptop, open the browser and type the "Other computers" address followed by `/team`, for example `http://192.168.1.20:3000/team`. Each team then logs in with its 5-digit code.
+4. On the laptop connected to the projector, open the same address without `/team`, for example `http://192.168.1.20:3000`.
+
+The address can change from one day to the next: always read it in the server's window.
+
+### Stop the app
+
+Press `Ctrl+C` in the server's window (on Windows, answer `Y` if asked "Terminate batch job"). All data is already saved, so nothing is lost. Start it again the same way: the counts, teams and logins are still there.
+
+### If a laptop cannot connect
+
+- Check it is on the same Wi-Fi as the server, not on another network or mobile data.
+- Check the address, including `:3000`, and that it starts with `http://` (or `https://` once HTTPS is set up).
+- On the server laptop, open `http://localhost:3000`. If that fails too, the app is not running: look at its window.
+- On Windows, if the start window said Node.js is blocked: Windows Security > Firewall & network protection > Allow an app through firewall > Change settings, tick Node.js for Private and Public, then restart the app.
+- If you started with `node server.js` instead of the start script, the firewall may be closed: use the start script.
+
+### The pages
+
+Three pages:
 
 | Page | Who | What |
 |---|---|---|
@@ -18,7 +77,7 @@ The terminal prints the addresses to open. Three pages:
 | `/team` | Counting teams | Fast entry of voting papers |
 | `/` | Everyone (projector) | Results the supervisor has published |
 
-The first visit to `/admin` asks you to choose the supervisor code. The supervisor then creates the counting teams, and each team gets its own code.
+The supervisor creates the counting teams in `/admin`, and each team gets its own code.
 
 All data is saved in `data/vote.json` after every action. A backup copy is made each time the server starts.
 
@@ -66,7 +125,7 @@ All data is saved in `data/vote.json` after every action. A backup copy is made 
 
 ## Where to run it
 
-- **In the room, without internet:** run it on one laptop, connect all laptops to the same Wi-Fi router, and open the "Other computers" address printed at start.
+- **In the room, without internet:** as described in [Start it](#start-it).
 - **Online:** deploy on any Node.js host with a persistent disk; set `PORT` and `DATA_DIR` if the host requires it.
 
 ## Equipment for the event
@@ -79,17 +138,29 @@ All data is saved in `data/vote.json` after every action. A backup copy is made 
 - Blank voting papers, one per member per round (about 170 × 6 to cover re-votes), pens, and a box per team for papers already entered
 - A tray for papers set aside, at the supervisor's table
 
-## HTTPS
+To use another port than 3000, start with `PORT=8080 ./start.sh` (Linux), or run `set PORT=8080` in a command prompt and then `start.cmd` from the same prompt (Windows).
+
+## HTTPS (optional)
+
+The app works fully in plain HTTP. HTTPS encrypts the traffic on the Wi-Fi, so someone else connected to the router cannot read the codes typed.
+
+On a Linux server laptop with `openssl` installed, after connecting to the event's router:
 
 ```bash
 ./make-cert.sh
 ```
 
-creates a certificate for the laptop's current addresses in `certs/`; the app then answers in HTTPS and redirects `http://` to it. Run it again when the laptop changes network. Other devices show a warning until `certs/ca.pem` is imported in their browser.
+This creates a certificate for the laptop's current addresses in `certs/`. Restart the app: it now answers in HTTPS and sends `http://` visitors to it. Run the script again, then restart, whenever the laptop joins another network or gets another address.
 
-`./start.sh` starts the app, opens the firewall port (firewalld) while it runs, closes it on exit, and keeps the laptop awake.
+`make-cert.sh` does not run on Windows. For a Windows server laptop, run `./make-cert.sh IP:192.168.1.20` on a Linux computer, with the Windows laptop's address, and copy the resulting `certs` folder into the app folder on the Windows laptop.
 
-On Windows, double-click `start.cmd` instead. It does the same: Windows asks once for permission to open the port to the local network, and the port closes and the sleep settings come back when the app stops, even if the window is closed. If Windows asks whether to allow Node.js on the network, click Allow. To use another port, run `set PORT=8080` in a command prompt, then `start.cmd` from the same prompt.
+Until the certificate is trusted, each browser shows a "not private" warning. To remove it, copy `certs/ca.pem` to each laptop (a USB key works) and import it once:
+
+- **Firefox:** Settings > Privacy & Security > Certificates > View Certificates > Authorities > Import, choose `ca.pem`, tick "Trust this CA to identify websites".
+- **Chrome or Edge on Windows:** rename the file to `ca.crt`, double-click it, choose Install Certificate > Current User > "Place all certificates in the following store" > Browse > **Trusted Root Certification Authorities**, then finish.
+- **Chrome on Linux:** Settings > Privacy and security > Security > Manage certificates > Authorities > Import, choose `ca.pem`, tick "Trust this certificate for identifying websites".
+
+Never share `certs/ca-key.pem` or `certs/key.pem`: they stay on the server laptop.
 
 ## Tests
 

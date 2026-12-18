@@ -245,3 +245,40 @@ test('U32 cancelled papers give no vote and add to the cancelled total', () => {
   assert.deepEqual([res.valid, res.voidTeams, res.voidManual, res.void, res.total], [3, 2, 2, 4, 7]);
   assert.deepEqual(res.rows.map((r) => [r.id, r.votes]), [[1, 3]]);
 });
+
+// ---------- branch election (انتخاب مكتب الفرع) ----------
+const BRANCH_HEAD = { mode: 'list', candidates: [1, 2, 3], seats: 1, threshold: 'present' };
+const BRANCH_RUNOFF = { mode: 'list', candidates: [1, 2], seats: 1, threshold: 'none' };
+const BRANCH_BUREAU = { mode: 'list', candidates: [1, 2, 3, 4, 5, 6, 7], seats: 4, threshold: 'present' };
+const branchCounts = { expected: 0, present: 40 }; // majority of those present: 21
+
+test('U33 branch head: elected with the majority of those present, not the absolute majority', () => {
+  const res = computeResults(BRANCH_HEAD, ballots({ 1: 21, 2: 15, 3: 4 }), people, branchCounts);
+  assert.equal(res.threshold, 21);
+  assert.equal(status(res)[1], 'elected');
+  const short = computeResults(BRANCH_HEAD, ballots({ 1: 20, 2: 15, 3: 5 }), people, branchCounts);
+  assert.equal(short.rows.filter((r) => r.status === 'elected').length, 0, '20 of 40 present is not enough');
+});
+
+test('U34 branch head run-off: relative majority, the most votes win without a minimum', () => {
+  const res = computeResults(BRANCH_RUNOFF, ballots({ 1: 12, 2: 10 }), people, branchCounts);
+  assert.equal(res.threshold, null);
+  assert.deepEqual(status(res), { 1: 'elected', 2: 'below' });
+  const draw = computeResults(BRANCH_RUNOFF, ballots({ 1: 11, 2: 11 }), people, branchCounts);
+  assert.deepEqual(status(draw), { 1: 'tied', 2: 'tied' });
+});
+
+test('U35 branch bureau: the first four who reach the majority of those present are kept', () => {
+  const res = computeResults(BRANCH_BUREAU, ballots({ 1: 30, 2: 28, 3: 25, 4: 22, 5: 21, 6: 10, 7: 3 }), people, branchCounts);
+  assert.deepEqual(res.rows.filter((r) => r.status === 'elected').map((r) => r.id), [1, 2, 3, 4]);
+  assert.equal(res.seatsLeft, 0);
+  const few = computeResults(BRANCH_BUREAU, ballots({ 1: 30, 2: 25, 3: 20, 4: 18 }), people, branchCounts);
+  assert.deepEqual(few.rows.filter((r) => r.status === 'elected').map((r) => r.id), [1, 2]);
+  assert.equal(few.seatsLeft, 2);
+});
+
+test('U36 an absolute majority cannot be computed while the expected count is not entered', () => {
+  const res = computeResults({ ...BRANCH_HEAD, threshold: 'absolute' }, ballots({ 1: 30 }), people, branchCounts);
+  assert.equal(res.thresholdMissing, true);
+  assert.equal(res.rows.filter((r) => r.status === 'elected').length, 0);
+});

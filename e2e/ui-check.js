@@ -232,7 +232,8 @@ const PREFIX = { [A]: 'احم', [B]: 'محم', [C]: 'فاط', [D]: 'يوس', [E]
   const teamCount = (t) => t.ev(`(document.querySelector('#side h2') || {}).textContent || ''`);
 
   // ---------- supervisor: first setup, login, tabs ----------
-  await sup.goto(BASE + '/admin');
+  // The regional election page: /admin alone first asks which election.
+  await sup.goto(BASE + '/admin?e=regional');
   await check('F26', 'Tabs stay hidden before login', async () => {
     await sup.waitFor(`document.querySelector('form.login')`, 'login form');
     assert(await sup.ev(`getComputedStyle(document.querySelector('#tabs')).display === 'none'`), 'tabs visible before login');

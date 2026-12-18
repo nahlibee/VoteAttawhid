@@ -1109,6 +1109,112 @@ describe('Rules added after the logic review', () => {
   });
 });
 
+describe('Branch election', () => {
+  let srv, dir, sup;
+  const api = (method, p, body, token, election) => new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1', port: srv.port, method, path: '/api' + p,
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'x-token': token } : {}), ...(election ? { 'x-election': election } : {}) },
+    }, (res) => {
+      let text = '';
+      res.on('data', (c) => { text += c; });
+      res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(text) }));
+    });
+    req.on('error', reject);
+    if (body !== undefined) req.write(JSON.stringify(body));
+    req.end();
+  });
+  const B = (method, p, body) => api(method, p, body, sup, 'branch');
+  const R = (method, p, body) => api(method, p, body, sup, 'regional');
+
+  before(async () => {
+    dir = tmp();
+    srv = await startServer(dir);
+    await api('POST', '/setup', { supervisorCode: 'super1' });
+    sup = (await api('POST', '/login', { role: 'supervisor', code: 'super1' })).data.token;
+  });
+  after(async () => { await srv.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+  test('A56 each election has its own members, counts, teams and rounds', async () => {
+    await R('POST', '/people/import', { text: NAMES.slice(0, 3).join('\n') });
+    await B('POST', '/people/import', { text: NAMES.join('\n') });
+    await B('PUT', '/settings', { present: 40 });
+    const reg = (await R('GET', '/admin/state')).data;
+    const br = (await B('GET', '/admin/state')).data;
+    assert.deepEqual([reg.election, br.election], ['regional', 'branch']);
+    assert.deepEqual([reg.people.length, br.people.length], [3, 8]);
+    assert.deepEqual([reg.settings.expected, reg.settings.present], [170, 0]);
+    assert.deepEqual([br.settings.expected, br.settings.present], [0, 40]);
+    // Without a choice the regional election is used, as before.
+    assert.equal((await api('GET', '/admin/state', undefined, sup)).data.people.length, 3);
+  });
+
+  test('A57 a team code belongs to one election, and team names can repeat between elections', async () => {
+    const rt = (await R('POST', '/teams')).data;
+    const bt = (await B('POST', '/teams')).data;
+    assert.equal(rt.name, bt.name);
+    assert.notEqual(rt.code, bt.code);
+    const rs = (await api('POST', '/login', { role: 'team', code: rt.code })).data;
+    const bs = (await api('POST', '/login', { role: 'team', code: bt.code })).data;
+    assert.deepEqual([rs.election, bs.election], ['regional', 'branch'], 'the same team name in the other election is not "in use"');
+    // A team cannot reach the other election, even by asking for it.
+    const st = (await api('GET', '/team/state', undefined, bs.token, 'regional')).data;
+    assert.equal(st.election, 'branch');
+    assert.equal(st.people.length, 8);
+    assert.equal(st.electionTitle, 'انتخاب مكتب الفرع');
+    assert.equal((await B('GET', '/admin/state')).data.teams[0].inUse, true);
+    await B('POST', `/teams/${bt.id}/code`);
+    assert.equal((await api('GET', '/team/state', undefined, bs.token)).status, 401, 'a new code logs the branch team out');
+    assert.equal((await api('GET', '/team/state', undefined, rs.token)).status, 200, 'the regional team with the same name stays in');
+  });
+
+  test('A58 the branch bureau: the head proposes 4 to 7 members, each paper names 4 at most', async () => {
+    const round = (candidates, max) => ({ kind: 'bureau', title: 'مكتب الفرع', mode: 'list', candidates, min: 1, max, seats: 4, threshold: 'present' });
+    assert.equal((await B('POST', '/rounds', round([1, 2, 3], 3))).status, 400, 'three candidates');
+    assert.equal((await B('POST', '/rounds', round([1, 2, 3, 4, 5, 6, 7, 8], 4))).status, 400, 'eight candidates');
+    assert.equal((await B('POST', '/rounds', round([1, 2, 3, 4, 5], 5))).status, 400, 'five names on a paper');
+    const ok = await B('POST', '/rounds', round([1, 2, 3, 4, 5, 6, 7], 4));
+    assert.equal(ok.status, 200);
+    assert.equal((await R('POST', '/rounds', round([1, 2, 3], 3))).status, 200, 'the regional rules are unchanged');
+  });
+
+  test('A59 a branch round is counted on the branch data, and the public page shows both elections', async () => {
+    const id = (await B('GET', '/admin/state')).data.rounds[0].id;
+    await B('PATCH', '/rounds/' + id, { status: 'open' });
+    const code = (await B('GET', '/admin/state')).data.teams[0].code;
+    const team = (await api('POST', '/login', { role: 'team', code })).data.token;
+    for (const choices of [[1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3], [1, 5]]) {
+      assert.equal((await api('POST', '/ballots', { roundId: id, choices }, team)).status, 200);
+    }
+    await B('PUT', '/settings', { present: 6 }); // majority of those present: 4
+    await B('PATCH', '/rounds/' + id, { status: 'closed', published: true });
+    const regId = (await R('GET', '/admin/state')).data.rounds[0].id;
+    await R('PATCH', '/rounds/' + regId, { published: true });
+    const pub = (await api('GET', '/public')).data.rounds;
+    assert.deepEqual(pub.map((r) => r.election), ['regional', 'branch']);
+    const rows = pub[1].results.rows;
+    assert.deepEqual(rows.filter((r) => r.status === 'elected').map((r) => r.id), [1]);
+    assert.equal(pub[1].results.threshold, 4);
+    assert.equal(pub[1].electionTitle, 'انتخاب مكتب الفرع');
+  });
+
+  test('A60 each election has its own history; supervisor logins show in both', async () => {
+    const reg = (await R('GET', '/history')).data.map((e) => e.text).join('\n');
+    const br = (await B('GET', '/history')).data.map((e) => e.text).join('\n');
+    assert.match(br, /عدد الحاضرين: 0 ← 40/);
+    assert.doesNotMatch(reg, /عدد الحاضرين/);
+    for (const text of [reg, br]) assert.match(text, /دخول من الجهاز/);
+  });
+
+  test('A61 both elections survive a restart', async () => {
+    await srv.stop();
+    srv = await startServer(dir);
+    const br = (await B('GET', '/admin/state')).data;
+    assert.deepEqual([br.people.length, br.settings.present, br.rounds.length], [8, 6, 1]);
+    assert.equal((await R('GET', '/admin/state')).data.people.length, 3);
+  });
+});
+
 describe('HTTPS', () => {
   let srv, dir;
   let skip = false;

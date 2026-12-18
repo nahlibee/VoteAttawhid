@@ -6,9 +6,9 @@ This plan checks that the vote counting app gives correct results and that every
 
 | Level | What it checks | How | Count |
 |---|---|---|---|
-| Counting rules | Majorities, top five, draws, non-members | Automated, `test/results.test.js` | 32 |
-| Screen logic | Name search, result sentences, proposed next round, page scripts valid | Automated, `test/frontend.test.js` | 27 |
-| Server | Logins, permissions, team codes, paper entry, duplicate names, publishing, restart, HTTPS | Automated, `test/api.test.js` | 67 |
+| Counting rules | Majorities, top five, draws, non-members, branch election | Automated, `test/results.test.js` | 36 |
+| Screen logic | Name search, result sentences, proposed next round, round types of each election, page scripts valid | Automated, `test/frontend.test.js` | 30 |
+| Server | Logins, permissions, team codes, paper entry, duplicate names, publishing, restart, both elections, HTTPS | Automated, `test/api.test.js` | 79 |
 | Buttons and keyboard | Every control on the three pages, with the election scenarios | Automated in Firefox, `e2e/ui-check.js` | 84 checks |
 | Full scenarios | A complete election, nominal and not | By hand, section 5 | 9 |
 | Event conditions | Several laptops, network, power | By hand, section 6 | 8 |
@@ -29,7 +29,7 @@ Needs Firefox and openssl. Takes about 3 minutes. Expected last line: `84 passed
 node --test
 ```
 
-Expected last lines: `pass 126`, `fail 0`. It takes about one second. The tests start their own temporary server on a spare port with an empty data folder, so they never touch real votes and can run while the app is in use.
+Expected last lines: `pass 145`, `fail 0`. It takes about one second. The tests start their own temporary server on a spare port with an empty data folder, so they never touch real votes and can run while the app is in use.
 
 ### Rules of reference
 
@@ -53,10 +53,22 @@ Expected last lines: `pass 126`, `fail 0`. It takes about one second. The tests 
 | Open rounds | Only one round can be open at a time |
 | History | Every change is recorded with its time and author, without any code; visible to the supervisor only |
 | Deleting a paper | A team only asks, for its own paper in an open round; the paper stays counted until the supervisor accepts; a rejected request cannot be sent again |
+| Two elections | Regional bureau (انتخاب المكتب الجهوي) and branch bureau (انتخاب مكتب الفرع): each has its own members, teams, counts, rounds and history; one supervisor code; a team code belongs to one election |
+
+The rules above are those of the regional election. The branch election changes these:
+
+| Rule | Regional election | Branch election |
+|---|---|---|
+| Head vote (president / مسؤول الفرع) | Absolute majority | Majority of those present |
+| Head run-off | Majority of those present | Relative majority: the most votes |
+| Bureau candidates proposed by the head | 5 to 8 | 4 to 7 (checked by the server) |
+| Bureau paper | 1 to 5 names | 1 to 4 names (checked by the server) |
+| Bureau members kept | The first 5 with the absolute majority | The first 4 with the majority of those present |
+| Bureau re-vote | Majority of those present | Majority of those present |
 
 ### Pass criteria
 
-- All 126 automated tests pass.
+- All 145 automated tests pass.
 - Every line of sections 4, 5 and 6 is marked OK, or the failure is understood and accepted in writing by the supervisor.
 - A rehearsal of section 5, scenario S1, has been done on the event laptops.
 
@@ -98,6 +110,10 @@ Expected last lines: `pass 126`, `fail 0`. It takes about one second. The tests 
 | U30 | N | Totals | Valid + cancelled = total |
 | U32 | N | Papers recorded as cancelled, plus 2 added by the supervisor | No vote given; cancelled = team + supervisor; total includes them |
 | U31 | A | Name waiting for the supervisor with the most votes | Flagged as waiting, not kept |
+| U33 | N/F | Branch head vote, 40 present: 21 votes; then 20 votes | Elected with 21 (majority 21); nobody with 20 |
+| U34 | N/F | Branch run-off by relative majority: 12 to 10; then 11 to 11 | The first is elected, no minimum; the draw is announced |
+| U35 | N/A | Branch bureau, 40 present: five above 21; then only two above 21 | The first 4 are kept; 2 kept and 2 seats left |
+| U36 | F | Absolute majority while the expected count is 0 | Not computed, nobody kept |
 
 ## 3. Automated cases: screen logic and server
 
@@ -132,6 +148,9 @@ Expected last lines: `pass 126`, `fail 0`. It takes about one second. The tests 
 | F26 | F | Elements marked hidden (supervisor tabs before login) | Stay hidden |
 | F27 | N/A | Who may be a candidate: president, run-off, bureau, no earlier round | Retained + tied of the nomination; president candidates; anyone; anyone |
 | F24 | F | Script of each page | Valid JavaScript (catches a broken page before it is opened) |
+| F28 | N | Regional round types | Unchanged: president absolute, run-off present, bureau 5 seats absolute |
+| F29 | N | Branch round types | Head present, run-off relative, bureau 4 names and 4 seats by majority of those present |
+| F30 | N/A | Branch head vote without a winner; branch run-off draw | Run-off proposed with the first two; draw announced |
 
 ### Server
 
@@ -207,6 +226,12 @@ Expected last lines: `pass 126`, `fail 0`. It takes about one second. The tests 
 | A53 | N/F | Merge into a blocked name; merge a blocked name away; merge a candidate into it | Name leaves the papers / refused / refused |
 | A54 | N/F | Archive an open round, try to change it, restart, restore | Closed and unpublished; every change refused; results unchanged; restored without being published |
 | A55 | N/F | Archived round with teams, next round and a name blocked afterwards | Not in team counts or candidate limits; restore refused while a name on it is blocked |
+| A56 | N | Members and counts entered in each election | Each election keeps its own; without a choice the regional one is used |
+| A57 | N/F | A team in each election, same name; a team asks for the other election; new code in the branch | Both log in; the team only sees its own election; only the branch team is logged out |
+| A58 | N/F | Branch bureau with 3, 8 and 7 candidates, and 5 names a paper | Only 7 candidates with 4 names a paper is accepted; the regional bureau is unchanged |
+| A59 | N | Branch round entered, closed and published next to a regional one | Counted on the branch data with the majority of those present; public page shows both, regional first |
+| A60 | N | History of each election | Each shows its own changes; supervisor logins show in both |
+| A61 | N | Restart | Both elections are still there |
 | H01 | N | Start with a certificate | Pages answer in HTTPS |
 | H02 | A | Open the `http://` address | Redirected to `https://` on the same port |
 | H03 | N | Setup and login over HTTPS | Work |
@@ -326,6 +351,7 @@ Use a small assembly so the numbers can be entered quickly: **10 members expecte
 | S8 | Alternative: bureau incomplete | Bureau vote where only 3 candidates reach 6. Create the next round. Re-vote: 2 candidates reach 5. | «مقاعد لم تحسم بعد: 2». Re-vote prefilled with the other 5 candidates and 2 seats. Then 2 more kept. |
 | S10 | Alternative: name written twice | Nomination: enter a paper A, A, B, C, D, then a paper A, A, B, C. | First paper counts for B, C, D only. Second refused (2 names left): set aside for the supervisor. |
 | S11 | Alternative: name outside the list | Bureau vote: paper with 4 candidates and a name not on the president's list; paper with only that name. | First counts for the 4. Second refused: set aside for the supervisor. |
+| S12 | Nominal: branch election | On `/admin` choose «انتخاب مكتب الفرع». Enter 8 members and 9 present. Head vote: A 5, B 4. Then a head vote A 4, B 3, C 2, and the run-off A 5, B 4. Bureau: 7 candidates, papers of up to 4 names. | Regional page unchanged. A elected with 5 (majority of those present 5). After the second vote, run-off proposed; in the run-off A is elected by relative majority. Bureau keeps at most 4, each with 5 votes or more. |
 | S9 | Failing: papers set aside | Nomination: team 1 tries a paper with 2 names and is told to set it aside; team 2 sets aside a blank paper. The supervisor examines both and enters 2 cancelled papers. | Supervisor page: «مجموع الملغاة: 2»; the total includes them; no candidate gained a vote. |
 
 ## 6. Manual cases: event conditions

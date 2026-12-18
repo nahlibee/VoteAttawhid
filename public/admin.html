@@ -8,7 +8,8 @@
 </head>
 <body>
 <header class="top">
-  <h1>لوحة المشرف على عملية الفرز</h1>
+  <h1>لوحة المشرف على عملية الفرز <span id="election"></span></h1>
+  <a href="/admin" id="switch" hidden>تغيير الانتخاب</a>
   <a href="/" target="_blank">صفحة النتائج العامة</a>
   <button class="link" id="logout" hidden>خروج</button>
 </header>
@@ -35,14 +36,11 @@ let state = null;
 let tab = 'rounds';
 let filter = '';
 
-const TEMPLATES = {
-  nomination: { label: 'انتخاب الرئيس: ترشيح الأسماء (3 إلى 5)', title: 'انتخاب الرئيس - الترشيح', mode: 'open', min: 3, max: 5, seats: 5, threshold: 'none' },
-  president: { label: 'انتخاب الرئيس: التصويت على المرشحين', title: 'انتخاب الرئيس - التصويت', mode: 'list', min: 1, max: 1, seats: 1, threshold: 'absolute' },
-  runoff: { label: 'انتخاب الرئيس: الإعادة بين الأول والثاني', title: 'انتخاب الرئيس - الدور الثاني', mode: 'list', min: 1, max: 1, seats: 1, threshold: 'present' },
-  bureau: { label: 'المكتب الجهوي: التصويت على لائحة الرئيس', title: 'عضوية المكتب الجهوي - التصويت', mode: 'list', min: 1, max: 5, seats: 5, threshold: 'absolute' },
-  bureau2: { label: 'المكتب الجهوي: إعادة التصويت', title: 'عضوية المكتب الجهوي - إعادة التصويت', mode: 'list', min: 1, max: 1, seats: 1, threshold: 'present' },
-};
-const THRESHOLDS = { none: 'بدون أغلبية (الأوائل حسب عدد الأصوات)', absolute: 'الأغلبية المطلقة (من العدد المقرر حضورهم)', present: 'أغلبية الحاضرين' };
+// Each election has its own page: /admin?e=regional or /admin?e=branch. Without
+// one, the supervisor first chooses the election.
+ELECTION = ({ regional: 'regional', branch: 'branch' })[new URLSearchParams(location.search).get('e')] || null;
+const TEMPLATES = ELECTION_TEMPLATES[ELECTION || 'regional'];
+const THRESHOLDS = { none: 'الأغلبية النسبية (الأوائل حسب عدد الأصوات)', absolute: 'الأغلبية المطلقة (من العدد المقرر حضورهم)', present: 'أغلبية الحاضرين' };
 const STATUS = { draft: 'لم تفتح بعد', open: 'مفتوحة للإدخال', closed: 'مغلقة' };
 
 const act = async (fn, okMsg) => {
@@ -116,6 +114,7 @@ async function showLogin() {
   requestsSeen = null;
   $('#tabs').hidden = true;
   $('#logout').hidden = true;
+  $('#switch').hidden = true;
   const pub = await api('GET', '/public').catch(() => ({ ready: true }));
   const code = h('input', { type: 'password', autocomplete: 'off' });
   const form = h('form', { class: 'card login', onsubmit: async (e) => {
@@ -135,14 +134,45 @@ async function showLogin() {
   code.focus();
 }
 
+// The two elections, each with its own members, teams, counts and rounds.
+function showChooser() {
+  $('#tabs').hidden = true;
+  $('#logout').hidden = false;
+  $('#switch').hidden = true;
+  $('#election').textContent = '';
+  const choice = (key, rules) => h('a', { class: 'card choice', href: '/admin?e=' + key },
+    h('h2', {}, ELECTION_TITLES[key]),
+    h('ul', { class: 'muted' }, rules.map((x) => h('li', {}, x))));
+  app.replaceChildren(
+    h('div', { class: 'card' }, h('h2', {}, 'اختر الانتخاب'),
+      h('p', { class: 'muted' }, 'لكل انتخاب صفحته: لائحة أعضائه وفرقه وأعداده وجولاته. رمز المشرف واحد للانتخابين.')),
+    h('div', { class: 'choices' },
+      choice('regional', [
+        'الرئيس: الأغلبية المطلقة في التصويت الأول، ثم أغلبية الحاضرين في الدور الثاني',
+        'المكتب: يرشح الرئيس من 5 إلى 8، ويختار الأعضاء 5 على الأكثر',
+        'يحتفظ بالخمسة الأوائل الحاصلين على الأغلبية المطلقة']),
+      choice('branch', [
+        'مسؤول الفرع: أغلبية الحاضرين في التصويت الأول، ثم الأغلبية النسبية في الدور الثاني',
+        'المكتب: يرشح المسؤول من 4 إلى 7، ويختار الأعضاء 4 على الأكثر',
+        'يحتفظ بالأربعة الأوائل الحاصلين على أغلبية الحاضرين'])));
+}
+
 async function refresh(force) {
   if (!getToken()) return showLogin();
+  if (!ELECTION) {
+    // Check the login is still valid before showing the choice.
+    try { await api('GET', '/history'); } catch (err) { if (err.status === 401) { setToken(null); return showLogin(); } }
+    return showChooser();
+  }
   try {
     const next = await api('GET', '/admin/state');
     const changed = JSON.stringify(next) !== JSON.stringify(state);
     state = next;
     renderPending();
     renderRequests();
+    $('#election').textContent = '· ' + state.electionTitle;
+    document.title = document.title.replace(/المشرف على الفرز.*/, 'المشرف على الفرز · ' + state.electionTitle);
+    $('#switch').hidden = false;
     $('#tabs').hidden = false;
     $('#logout').hidden = false;
     // Live refresh only touches the tabs without forms to fill, so typing is never interrupted.
@@ -166,7 +196,7 @@ function renderRounds() {
     h('div', { class: 'card noprint' },
       h('div', { class: 'row' },
         h('div', { class: 'grow' },
-          h('div', {}, `العدد المقرر حضورهم: ${s.expected} ← الأغلبية المطلقة: ${s.absolute}`),
+          h('div', {}, s.expected ? `العدد المقرر حضورهم: ${s.expected} ← الأغلبية المطلقة: ${s.absolute}` : 'العدد المقرر حضورهم: لم يحدد بعد (تبويب «الإعدادات»)'),
           h('form', { class: 'row', onsubmit: (e) => {
             e.preventDefault();
             act(() => api('PUT', '/settings', { present: Number(e.target.elements.present.value) }), 'تم تحديث عدد الحاضرين: يطبق على الجولات غير المغلقة');
@@ -183,7 +213,7 @@ function renderRounds() {
         h('button', { class: 'primary', onclick: () => roundDialog() }, '＋ جولة جديدة'),
         h('button', { onclick: () => window.print() }, 'طباعة النتائج'))),
     ...(rounds.length ? rounds.map(roundCard) : [h('div', { class: 'card' }, h('p', { class: 'muted' },
-      'لا توجد أي جولة. ابدأ بإدخال لائحة الأعضاء وعدد الحاضرين، ثم أنشئ الجولة الأولى (ترشيح الأسماء لرئاسة الجهة).'))]));
+      `لا توجد أي جولة. ابدأ بإدخال لائحة الأعضاء وعدد الحاضرين، ثم أنشئ الجولة الأولى (${TEMPLATES.nomination.label}).`))]));
 }
 
 function roundCard(r) {
@@ -223,7 +253,8 @@ function roundCard(r) {
     (state.deleteRequests || []).some((b) => b.roundId === r.id) && h('div', { class: 'verdict warn' },
       `طلبات حذف أوراق في انتظار قرارك في هذه الجولة: ${state.deleteRequests.filter((b) => b.roundId === r.id).length}`),
     over && h('div', { class: 'verdict warn' }, `تنبيه: مجموع الأوراق (${res.total}) أكبر من عدد الحاضرين (${state.settings.present}).`),
-    r.threshold === 'present' && res.thresholdMissing && h('div', { class: 'verdict warn' }, 'يجب تحديد عدد الحاضرين لحساب أغلبية الحاضرين.'),
+    res.thresholdMissing && h('div', { class: 'verdict warn' }, r.threshold === 'absolute'
+      ? 'يجب تحديد العدد المقرر حضورهم لحساب الأغلبية المطلقة.' : 'يجب تحديد عدد الحاضرين لحساب أغلبية الحاضرين.'),
     h('p', { class: 'muted' }, r.frozen
       ? `اعتمدت هذه الجولة عند إغلاقها: الحاضرون ${r.frozen.present}، المقرر حضورهم ${r.frozen.expected}. تغيير الأعداد لا يؤثر عليها.`
       : `تعتمد هذه الجولة العدد الحالي: الحاضرون ${res.present}، المقرر حضورهم ${res.expected}. يجمد عند الإغلاق.`),
@@ -258,9 +289,12 @@ function roundDialog(existing, preset) {
     onPick: (p) => { cands.push(p.id); drawChips(); picker.focus(); },
     placeholder: 'أضف مرشحا: اكتب الحروف الأولى من اسمه…',
   });
+  const bureauHint = () => (kind.value !== 'bureau' ? null
+    : ELECTION === 'branch' ? 'يرشح مسؤول الفرع من 4 إلى 7 أعضاء.' : 'يرشح الرئيس من 5 إلى 8 أعضاء.');
   const drawMode = () => {
     candBox.replaceChildren(...(mode === 'list'
-      ? [h('label', {}, allowed() ? `لائحة المرشحين (من المحتفظ بهم في «${allowed().title}» فقط)` : 'لائحة المرشحين (من أعضاء الجمع العام)'), picker.el, chips]
+      ? [h('label', {}, allowed() ? `لائحة المرشحين (من المحتفظ بهم في «${allowed().title}» فقط)` : 'لائحة المرشحين (من أعضاء الجمع العام)'),
+        bureauHint() && h('p', { class: 'muted' }, bureauHint()), picker.el, chips]
       : [h('p', { class: 'muted' }, 'في هذه الجولة يكتب كل عضو الأسماء بحرية، وتختارها فرق الفرز من لائحة الأعضاء.')]));
   };
   kind.onchange = () => {
@@ -485,7 +519,7 @@ function renderSettings() {
       h('h2', {}, 'أعداد الجمع العام'),
       h('div', { class: 'field' }, h('label', {}, 'العدد المقرر حضورهم في الجمع العام (تحسب منه الأغلبية المطلقة)'), expected),
       h('div', { class: 'field' }, h('label', {}, 'عدد الحاضرين فعليا (تحسب منه أغلبية الحاضرين)'), present),
-      h('p', { class: 'muted' }, `حاليا: الأغلبية المطلقة = ${s.absolute} · أغلبية الحاضرين = ${s.present ? s.presentMajority : '—'}`),
+      h('p', { class: 'muted' }, `حاليا: الأغلبية المطلقة = ${s.expected ? s.absolute : '—'} · أغلبية الحاضرين = ${s.present ? s.presentMajority : '—'}`),
       h('button', { class: 'primary' }, 'حفظ')),
     h('form', { class: 'card', onsubmit: (e) => {
       e.preventDefault();

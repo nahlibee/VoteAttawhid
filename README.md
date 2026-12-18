@@ -1,6 +1,9 @@
 # VoteAttawhid
 
-Web app for counting the paper votes of the regional general assembly: election of the president and of the five members of the regional bureau. The interface is in Arabic.
+Web app for counting the paper votes of two kinds of general assembly. The interface is in Arabic.
+
+- **انتخاب المكتب الجهوي** (regional bureau): election of the president and of the five members of the regional bureau.
+- **انتخاب مكتب الفرع** (branch bureau): election of the branch head and of the four members of the branch bureau.
 
 ## Start it
 
@@ -73,23 +76,30 @@ Three pages:
 
 | Page | Who | What |
 |---|---|---|
-| `/admin` | Supervisor | Member list, counts, rounds, cancelled papers, live detailed results |
+| `/admin` | Supervisor | Choice of the election, then its member list, counts, rounds, cancelled papers, live detailed results |
 | `/team` | Counting teams | Fast entry of voting papers |
 | `/` | Everyone (projector) | Results the supervisor has published |
 
 The supervisor creates the counting teams in `/admin`, and each team gets its own code.
 
+### The two elections
+
+After logging in, `/admin` asks which election to work on, and opens its page: `/admin?e=regional` or `/admin?e=branch`. «تغيير الانتخاب» at the top goes back to the choice. Each election has its own member list, teams and codes, expected and present counts, rounds, archive and history. The supervisor code is the same for both.
+
+A team's code belongs to the election it was created in, so the team page needs no choice: the team simply logs in with its code. The public page `/` shows the published results of both elections, under the name of each.
+
 All data is saved in `data/vote.json` after every action. A backup copy is made each time the server starts.
 
 ## On the day
 
+0. On `/admin`, choose the election.
 1. **Members** tab: paste the member list (one name per line, a column copied from Excel works).
 2. **Teams** tab: create one team per counting table and hand each team its code.
 3. **Settings** tab: enter the number of members expected and the number present.
 4. **Rounds** tab: create a round, press "open", and the teams start entering papers. Close it when all papers are in (teams set doubtful papers aside for the supervisor), enter the number of cancelled papers, then publish.
 5. Each round offers a button that prepares the next one from its results (candidates already filled in).
 
-### Rounds
+### Rounds of the regional election (انتخاب المكتب الجهوي)
 
 | Round | Each paper | Winner rule |
 |---|---|---|
@@ -98,6 +108,20 @@ All data is saved in `data/vote.json` after every action. A backup copy is made 
 | President: run-off | 1 name among the first two | Majority of those present |
 | Bureau: vote | Up to 5 among the president's list | The first 5 who reach the absolute majority |
 | Bureau: re-vote | Up to the seats left | Majority of those present |
+
+### Rounds of the branch election (انتخاب مكتب الفرع)
+
+| Round | Each paper | Winner rule |
+|---|---|---|
+| Branch head: nomination | 3 to 5 names, free | The 5 members with the most votes |
+| Branch head: vote | 1 name among the candidates | Majority of those present |
+| Branch head: run-off | 1 name among the first two | Relative majority: the most votes |
+| Bureau: vote | Up to 4 among the 4 to 7 members proposed by the head | The first 4 who reach the majority of those present |
+| Bureau: re-vote | Up to the seats left | Majority of those present |
+
+The server refuses a branch bureau round with fewer than 4 or more than 7 candidates, or more than 4 names a paper. The expected count of a branch election starts empty: enter it in the **Settings** tab if a round uses the absolute majority.
+
+### Rules for both elections
 
 - Absolute majority = half of the members expected, rounded down, plus one (170 gives 86).
 - Majority of those present = the same, from the number present. Cancelled papers do not lower it.

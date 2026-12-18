@@ -21,13 +21,41 @@ function h(tag, attrs, ...kids) {
 }
 
 let TOKEN_KEY = 'tok';
+// The election the supervisor page works on ('regional' or 'branch'). Teams do not
+// need it: their code already belongs to one election.
+let ELECTION = null;
+
+const ELECTION_TITLES = { regional: 'انتخاب المكتب الجهوي', branch: 'انتخاب مكتب الفرع' };
+
+// Round types of each election. The branch election differs from the regional one:
+//  - branch head vote: majority of those present (regional: absolute majority);
+//  - branch head run-off: relative majority, the most votes (regional: majority of those present);
+//  - branch bureau: the head proposes 4 to 7 members, each paper names 4 at most, and the
+//    first 4 who reach the majority of those present are kept (regional: 5 to 8, 5 at most,
+//    the first 5 who reach the absolute majority).
+const ELECTION_TEMPLATES = {
+  regional: {
+    nomination: { label: 'انتخاب الرئيس: ترشيح الأسماء (3 إلى 5)', title: 'انتخاب الرئيس - الترشيح', mode: 'open', min: 3, max: 5, seats: 5, threshold: 'none' },
+    president: { label: 'انتخاب الرئيس: التصويت على المرشحين', title: 'انتخاب الرئيس - التصويت', mode: 'list', min: 1, max: 1, seats: 1, threshold: 'absolute' },
+    runoff: { label: 'انتخاب الرئيس: الإعادة بين الأول والثاني', title: 'انتخاب الرئيس - الدور الثاني', mode: 'list', min: 1, max: 1, seats: 1, threshold: 'present' },
+    bureau: { label: 'المكتب الجهوي: التصويت على لائحة الرئيس', title: 'عضوية المكتب الجهوي - التصويت', mode: 'list', min: 1, max: 5, seats: 5, threshold: 'absolute' },
+    bureau2: { label: 'المكتب الجهوي: إعادة التصويت', title: 'عضوية المكتب الجهوي - إعادة التصويت', mode: 'list', min: 1, max: 1, seats: 1, threshold: 'present' },
+  },
+  branch: {
+    nomination: { label: 'انتخاب مسؤول الفرع: ترشيح الأسماء (3 إلى 5)', title: 'انتخاب مسؤول الفرع - الترشيح', mode: 'open', min: 3, max: 5, seats: 5, threshold: 'none' },
+    president: { label: 'انتخاب مسؤول الفرع: التصويت على المرشحين', title: 'انتخاب مسؤول الفرع - التصويت', mode: 'list', min: 1, max: 1, seats: 1, threshold: 'present' },
+    runoff: { label: 'انتخاب مسؤول الفرع: الإعادة بين الأول والثاني', title: 'انتخاب مسؤول الفرع - الدور الثاني', mode: 'list', min: 1, max: 1, seats: 1, threshold: 'none' },
+    bureau: { label: 'مكتب الفرع: التصويت على لائحة المسؤول (4 إلى 7 مرشحين)', title: 'عضوية مكتب الفرع - التصويت', mode: 'list', min: 1, max: 4, seats: 4, threshold: 'present' },
+    bureau2: { label: 'مكتب الفرع: إعادة التصويت', title: 'عضوية مكتب الفرع - إعادة التصويت', mode: 'list', min: 1, max: 1, seats: 1, threshold: 'present' },
+  },
+};
 const getToken = () => { try { return localStorage.getItem(TOKEN_KEY); } catch { return null; } };
 const setToken = (t) => { try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch {} };
 
 async function api(method, path, body) {
   const res = await fetch('/api' + path, {
     method,
-    headers: { 'Content-Type': 'application/json', 'x-token': getToken() || '' },
+    headers: { 'Content-Type': 'application/json', 'x-token': getToken() || '', ...(ELECTION ? { 'x-election': ELECTION } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
@@ -133,7 +161,11 @@ function verdict(round, res) {
   const elected = res.rows.filter((r) => r.status === 'elected');
   const tied = res.rows.filter((r) => r.status === 'tied');
   if (!res.valid) return [{ kind: 'info', text: 'لم يتم إدخال أي ورقة بعد.' }];
-  if (res.thresholdMissing) return [{ kind: 'warn', text: 'عدد الحاضرين غير محدد: لا يمكن حساب أغلبية الحاضرين.' }];
+  if (res.thresholdMissing) {
+    return [{ kind: 'warn', text: res.thresholdType === 'absolute'
+      ? 'العدد المقرر حضورهم غير محدد: لا يمكن حساب الأغلبية المطلقة.'
+      : 'عدد الحاضرين غير محدد: لا يمكن حساب أغلبية الحاضرين.' }];
+  }
   if (elected.length) {
     const label = round.kind === 'nomination' ? 'المرشحون المحتفظ بهم'
       : isElection(round) ? 'المنتخب' : round.seats === 1 ? 'المحتفظ به' : 'الأعضاء المحتفظ بهم';

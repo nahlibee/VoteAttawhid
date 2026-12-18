@@ -29,6 +29,7 @@ const byId = (id) => state.people.find((p) => p.id === id);
 const current = () => state.rounds.find((r) => r.id === roundId);
 
 function showLogin() {
+  $('#title').textContent = 'فرق الفرز';
   $('#logout').hidden = true;
   $('#who').textContent = '';
   const code = h('input', { type: 'password', autocomplete: 'off' });
@@ -57,6 +58,7 @@ async function refresh(full) {
     const opened = prevIds ? state.rounds.filter((r) => !prevIds.has(r.id) && r.id !== roundId) : [];
     if (opened.length && current()) toast(`جولة جديدة مفتوحة: ${opened.map((r) => r.title).join(' ، ')}. للانتقال إليها اضغط «تغيير الجولة».`, 'err');
     $('#who').textContent = state.team;
+    $('#title').textContent = `فرق الفرز · ${state.electionTitle}`;
     $('#logout').hidden = false;
     if (!current()) {
       // The round being entered was closed: say so if a paper was in progress.

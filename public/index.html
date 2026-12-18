@@ -22,8 +22,13 @@ async function load() {
     const key = JSON.stringify(data);
     if (key === last) return;
     last = key;
+    // With results from both elections, each group gets the election's name.
+    const both = new Set(data.rounds.map((r) => r.election)).size > 1;
+    const card = (r) => h('section', { class: 'card' }, h('h2', {}, r.title), resultsView(r, r.results));
     $('#app').replaceChildren(...(data.rounds.length
-      ? data.rounds.map((r) => h('section', { class: 'card' }, h('h2', {}, r.title), resultsView(r, r.results)))
+      ? data.rounds.flatMap((r, i) => [
+        both && r.election !== data.rounds[i - 1]?.election && h('h2', { class: 'election-title' }, r.electionTitle),
+        card(r)]).filter(Boolean)
       : [h('div', { class: 'card' }, h('h2', {}, 'لم تعلن أي نتيجة بعد'),
           h('p', { class: 'muted' }, 'ستظهر النتائج هنا تلقائيا عندما ينشرها المشرف على عملية الفرز.'))]));
   } catch (e) { /* keep the last results on screen if the connection drops */ }

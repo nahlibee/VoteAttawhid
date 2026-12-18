@@ -23,13 +23,34 @@ let db = {
   ballots: [], // {id, roundId, team, choices, at}
   sessions: {}, // token -> {role, team}
   teams: [], // {id, name, code}: created by the supervisor
-  log: [], // {at, who, text}: history of changes, never edited
+  log: [], // {at, who, text, election}: history of changes, never edited
   seq: { p: 0, r: 0, b: 0, t: 0 },
+  // The branch election (انتخاب مكتب الفرع) has its own members, teams, counts and
+  // rounds. The regional election (انتخاب المكتب الجهوي) keeps its data at the top
+  // level, as before, so older data files load unchanged.
+  branch: emptyElection(0),
 };
+
+function emptyElection(expected) {
+  return { settings: { expected, present: 0 }, people: [], rounds: [], ballots: [], teams: [], seq: { p: 0, r: 0, b: 0, t: 0 } };
+}
+
+const ELECTIONS = { regional: 'انتخاب المكتب الجهوي', branch: 'انتخاب مكتب الفرع' };
+const electionKey = (v) => (v === 'branch' ? 'branch' : 'regional');
+const store = (key) => (key === 'branch' ? db.branch : db);
+// The election the current request works on. Requests are handled one at a time
+// (handle() is synchronous), so a single variable is enough.
+let E = db;
+let EK = 'regional';
+const use = (key) => { EK = electionKey(key); E = store(EK); };
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 if (fs.existsSync(FILE)) {
-  db = Object.assign(db, JSON.parse(fs.readFileSync(FILE, 'utf8')));
+  const saved = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+  // History written before the branch election existed belongs to the regional one.
+  if (!saved.branch) for (const e of saved.log || []) e.election = 'regional';
+  db = Object.assign(db, saved);
+  E = db;
   fs.copyFileSync(FILE, path.join(DATA_DIR, `vote.backup-${Date.now()}.json`));
   // Rounds closed before counts were frozen keep the counts in force now.
   for (const r of db.rounds) if (r.status === 'closed' && !r.frozen) r.frozen = countsNow();
@@ -49,8 +70,9 @@ if (fs.existsSync(FILE)) {
   const latest = new Map();
   for (const [token, s] of Object.entries(db.sessions)) {
     if (s.role !== 'team') continue;
-    if (latest.has(s.team)) delete db.sessions[latest.get(s.team)];
-    latest.set(s.team, token);
+    const k = electionKey(s.election) + '/' + s.team;
+    if (latest.has(k)) delete db.sessions[latest.get(k)];
+    latest.set(k, token);
   }
 }
 
@@ -75,7 +97,8 @@ function save() {
 
 const hash = (code, salt) => crypto.scryptSync(String(code), salt, 32).toString('hex');
 const isSetup = () => !!db.settings.supHash;
-const record = (who, text) => db.log.push({ at: Date.now(), who, text });
+// election: the election the change belongs to; none for app-wide events (supervisor logins).
+const record = (who, text, election) => db.log.push({ at: Date.now(), who, text, ...(election ? { election } : {}) });
 
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -89,8 +112,8 @@ const pastedNames = (text) => {
   if (names.length > 5000) bad('اللائحة طويلة جدا');
   return names;
 };
-const person = (id) => db.people.find((p) => p.id === id);
-const round = (id) => db.rounds.find((r) => r.id === id) || bad('الجولة غير موجودة', 404);
+const person = (id) => E.people.find((p) => p.id === id);
+const round = (id) => E.rounds.find((r) => r.id === id) || bad('الجولة غير موجودة', 404);
 const intIn = (v, lo, hi, label) => {
   const n = Number(v);
   if (!Number.isInteger(n) || n < lo || n > hi) bad(`قيمة غير صالحة: ${label}`);
@@ -104,16 +127,16 @@ function addPerson(name, isMember, addedBy) {
   if (!name) bad('الاسم فارغ');
   if (name.length > 80) bad('الاسم طويل جدا');
   const key = norm(name);
-  let p = db.people.find((x) => norm(x.name) === key);
+  let p = E.people.find((x) => norm(x.name) === key);
   if (p) {
     // A supervisor adding an existing non-member as a member promotes them.
     if (isMember && !p.isMember) p.isMember = true;
     if (isMember) delete p.pending;
     return p;
   }
-  p = { id: ++db.seq.p, name, isMember: !!isMember };
+  p = { id: ++E.seq.p, name, isMember: !!isMember };
   if (!isMember && addedBy) Object.assign(p, { pending: true, addedBy, addedAt: Date.now() });
-  db.people.push(p);
+  E.people.push(p);
   return p;
 }
 
@@ -121,17 +144,18 @@ function addPerson(name, isMember, addedBy) {
 function newCode() {
   let code;
   do code = String(crypto.randomInt(1e5)).padStart(5, '0');
-  while (db.teams.some((t) => t.code === code));
+  // Unique across both elections: the code alone tells which election a team counts.
+  while ([...db.teams, ...db.branch.teams].some((t) => t.code === code));
   return code;
 }
 
 // The supervisor creates the teams: each one gets the next free "الفريق N" and its own code.
 function addTeam() {
-  const used = new Set([...db.teams.map((t) => t.name), ...db.ballots.map((b) => b.team)]);
+  const used = new Set([...E.teams.map((t) => t.name), ...E.ballots.map((b) => b.team)]);
   let n = 1;
   while (used.has(`الفريق ${n}`)) n++;
-  const team = { id: ++db.seq.t, name: `الفريق ${n}`, code: newCode() };
-  db.teams.push(team);
+  const team = { id: ++E.seq.t, name: `الفريق ${n}`, code: newCode() };
+  E.teams.push(team);
   return team;
 }
 
@@ -157,12 +181,15 @@ function wrongCode(ip) {
   bad('الرمز غير صحيح', 401);
 }
 
+// Team names repeat between elections («الفريق 1» in each), so the election is compared too.
+const isTeamSession = (s, name) => s.role === 'team' && s.team === name && electionKey(s.election) === EK;
+
 function teamInUse(name) {
-  return Object.values(db.sessions).some((s) => s.role === 'team' && s.team === name);
+  return Object.values(db.sessions).some((s) => isTeamSession(s, name));
 }
 
 function endTeamSessions(name) {
-  for (const [token, s] of Object.entries(db.sessions)) if (s.role === 'team' && s.team === name) delete db.sessions[token];
+  for (const [token, s] of Object.entries(db.sessions)) if (isTeamSession(s, name)) delete db.sessions[token];
 }
 
 // Splits the names written on a paper into those written once (counted) and
@@ -178,34 +205,34 @@ function splitDuplicates(ids) {
 // The counts a round is judged on. A closed round keeps the counts it was closed
 // with, so changing the present count later only affects rounds still in progress.
 function countsNow() {
-  return { expected: db.settings.expected, present: db.settings.present };
+  return { expected: E.settings.expected, present: E.settings.present };
 }
 
 function resultsFor(r) {
   // An archived round shows the results saved when it was archived.
   if (r.archived) return r.archived.results;
-  return computeResults(r, db.ballots.filter((b) => b.roundId === r.id), db.people, r.frozen || countsNow());
+  return computeResults(r, E.ballots.filter((b) => b.roundId === r.id), E.people, r.frozen || countsNow());
 }
 
-const archivedIds = () => new Set(db.rounds.filter((r) => r.archived).map((r) => r.id));
+const archivedIds = () => new Set(E.rounds.filter((r) => r.archived).map((r) => r.id));
 
 // activeOnly: ignore archived rounds.
 function personUsed(id, activeOnly = false) {
   const skip = activeOnly ? archivedIds() : new Set();
-  return db.ballots.some((b) => !skip.has(b.roundId) && (b.choices.includes(id) || (b.dropped || []).includes(id)))
-    || db.rounds.some((r) => !skip.has(r.id) && r.candidates.includes(id));
+  return E.ballots.some((b) => !skip.has(b.roundId) && (b.choices.includes(id) || (b.dropped || []).includes(id)))
+    || E.rounds.some((r) => !skip.has(r.id) && r.candidates.includes(id));
 }
 
 // Tells whether a paper is cancelled because a rejected name left it too short.
 function shortChecker() {
-  const byId = new Map(db.people.map((p) => [p.id, p]));
-  const rounds = new Map(db.rounds.map((r) => [r.id, r]));
+  const byId = new Map(E.people.map((p) => [p.id, p]));
+  const rounds = new Map(E.rounds.map((r) => [r.id, r]));
   return (b) => !b.cancelled && shortPaper(rounds.get(b.roundId), b, byId);
 }
 
 // A paper as written in the history.
 function paperText(b) {
-  const r = db.rounds.find((x) => x.id === b.roundId);
+  const r = E.rounds.find((x) => x.id === b.roundId);
   const names = b.cancelled ? 'ورقة ملغاة' : b.choices.map((id) => person(id)?.name || '؟').join(' ، ');
   return `#${b.id} (${b.team}، ${r ? r.title : '؟'}): ${names}`;
 }
@@ -216,7 +243,7 @@ function paperText(b) {
 function allowedCandidates(kind, exceptId) {
   const source = { president: 'nomination', runoff: 'president' }[kind];
   if (!source) return null;
-  const prev = db.rounds.filter((r) => r.kind === source && r.id !== exceptId && !r.archived).sort((a, b) => b.id - a.id)[0];
+  const prev = E.rounds.filter((r) => r.kind === source && r.id !== exceptId && !r.archived).sort((a, b) => b.id - a.id)[0];
   if (!prev) return null;
   const ids = kind === 'president'
     ? resultsFor(prev).rows.filter((x) => x.status === 'elected' || x.status === 'tied').map((x) => x.id)
@@ -240,6 +267,11 @@ function roundInput(body, existing) {
   const min = intIn(body.min, 1, 20, 'الحد الأدنى');
   const max = intIn(body.max, min, 20, 'الحد الأقصى');
   if (mode === 'list' && max > candidates.length) bad('الحد الأقصى أكبر من عدد المرشحين');
+  // Branch bureau: the branch head proposes 4 to 7 members, and each paper names 4 at most.
+  if (EK === 'branch' && body.kind === 'bureau') {
+    if (candidates.length < 4 || candidates.length > 7) bad('في انتخاب مكتب الفرع يرشح المسؤول من 4 إلى 7 أعضاء');
+    if (max > 4) bad('في انتخاب مكتب الفرع يختار الأعضاء 4 أسماء على الأكثر');
+  }
   const title = String(body.title || '').trim().slice(0, 120) || bad('عنوان الجولة فارغ');
   return Object.assign(existing || {}, {
     title, mode, candidates, min, max,
@@ -250,24 +282,28 @@ function roundInput(body, existing) {
 }
 
 // ---------- API ----------
-function handle(method, url, body, session, ip) {
+function handle(method, url, body, session, ip, election) {
   const seg = url.split('/').filter(Boolean).slice(1); // drop "api"
   const route = `${method} /${seg.join('/')}`;
   const sup = () => { if (!session || session.role !== 'supervisor') bad('غير مصرح', 401); };
   const any = () => { if (!session) bad('غير مصرح', 401); };
-  const log = (text) => record(session.team, text);
+  // A team always works on the election its code belongs to; the supervisor chooses one.
+  use(session && session.role === 'team' ? session.election : election);
+  const log = (text) => record(session.team, text, EK);
   const id = Number(seg[1]);
 
   if (route === 'GET /public') {
-    return {
-      ready: isSetup(),
-      rounds: db.rounds.filter((r) => r.published).map((r) => {
+    // Published rounds of both elections, the regional one first.
+    const rounds = Object.keys(ELECTIONS).flatMap((key) => {
+      use(key);
+      return E.rounds.filter((r) => r.published).map((r) => {
         const results = resultsFor(r);
         // Free-nomination rounds only show who was retained, not every name written.
         if (r.mode === 'open') results.rows = results.rows.filter((x) => x.status === 'elected' || x.status === 'tied');
-        return { id: r.id, title: r.title, kind: r.kind, mode: r.mode, seats: r.seats, results };
-      }),
-    };
+        return { id: r.id, title: r.title, kind: r.kind, mode: r.mode, seats: r.seats, election: key, electionTitle: ELECTIONS[key], results };
+      });
+    });
+    return { ready: isSetup(), rounds };
   }
 
   if (route === 'POST /setup') {
@@ -290,14 +326,17 @@ function handle(method, url, body, session, ip) {
       checkCodeBlock(ip);
       // Arabic digits and spaces are accepted, so the code can be typed as it is shown.
       const code = String(body.code || '').replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x660).replace(/\s/g, '');
-      const team = db.teams.find((t) => t.code === code) || wrongCode(ip);
+      // The code tells which election the team counts for.
+      const key = Object.keys(ELECTIONS).find((k) => store(k).teams.some((t) => t.code === code)) || wrongCode(ip);
+      use(key);
+      const team = E.teams.find((t) => t.code === code);
       if (teamInUse(team.name)) bad('هذا الفريق مفتوح على جهاز آخر. إذا تعطل ذلك الجهاز، اطلب من المشرف رمزا جديدا.', 409);
       codeTries.delete(ip);
-      s = { role: 'team', team: team.name };
+      s = { role: 'team', team: team.name, election: key };
     }
     const token = crypto.randomBytes(24).toString('hex');
     db.sessions[token] = s;
-    record(s.team, `دخول من الجهاز ${ip}`);
+    record(s.team, `دخول من الجهاز ${ip}`, s.election);
     save();
     return { token, ...s };
   }
@@ -306,7 +345,7 @@ function handle(method, url, body, session, ip) {
   if (route === 'POST /logout') {
     any();
     for (const [token, s] of Object.entries(db.sessions)) if (s === session) delete db.sessions[token];
-    log(`خروج من الجهاز ${ip}`);
+    record(session.team, `خروج من الجهاز ${ip}`, session.role === 'team' ? EK : undefined);
     save();
     return { ok: true };
   }
@@ -314,9 +353,9 @@ function handle(method, url, body, session, ip) {
   // ----- shared (team + supervisor) -----
   if (route === 'GET /team/state') {
     any();
-    const open = db.rounds.filter((r) => r.status === 'open');
+    const open = E.rounds.filter((r) => r.status === 'open');
     const openIds = new Set(open.map((r) => r.id));
-    const mine = db.ballots.filter((b) => b.team === session.team && openIds.has(b.roundId));
+    const mine = E.ballots.filter((b) => b.team === session.team && openIds.has(b.roundId));
     const isShort = shortChecker();
     const counts = {};
     const cancelled = {};
@@ -326,8 +365,10 @@ function handle(method, url, body, session, ip) {
     }
     return {
       team: session.team,
+      election: EK,
+      electionTitle: ELECTIONS[EK],
       rounds: open.map(({ id, title, mode, candidates, min, max }) => ({ id, title, mode, candidates, min, max })),
-      people: db.people,
+      people: E.people,
       counts,
       cancelled,
       recent: mine.slice(-15).reverse().map((b) => (isShort(b) ? { ...b, short: true } : b)),
@@ -336,7 +377,7 @@ function handle(method, url, body, session, ip) {
 
   if (route === 'POST /people') {
     any();
-    const prev = db.people.find((x) => norm(x.name) === norm(body.name || ''));
+    const prev = E.people.find((x) => norm(x.name) === norm(body.name || ''));
     const wasMember = prev?.isMember;
     const p = session.role === 'supervisor' ? addPerson(body.name, !!body.isMember) : addPerson(body.name, false, session.team);
     if (!prev) log(`${p.pending ? 'اسم جديد في انتظار المصادقة' : 'إضافة اسم'}: ${p.name}`);
@@ -370,17 +411,17 @@ function handle(method, url, body, session, ip) {
     if (shortChecker()({ roundId: r.id, choices })) {
       bad(`بعد حذف الأسماء المرفوضة يبقى أقل من ${r.min} أسماء. ضع الورقة جانبا ليفحصها المشرف`);
     }
-    const b = { id: ++db.seq.b, roundId: r.id, team: session.team, choices, at: Date.now() };
+    const b = { id: ++E.seq.b, roundId: r.id, team: session.team, choices, at: Date.now() };
     if (dropped.length) b.dropped = dropped;
     if (ignored) b.ignored = ignored;
-    db.ballots.push(b);
+    E.ballots.push(b);
     save();
     return b;
   }
 
   if (method === 'DELETE' && seg[0] === 'ballots') {
     any();
-    const b = db.ballots.find((x) => x.id === id) || bad('الورقة غير موجودة', 404);
+    const b = E.ballots.find((x) => x.id === id) || bad('الورقة غير موجودة', 404);
     if (round(b.roundId).archived) bad('هذه الورقة في الأرشيف ولا يمكن تغييرها', 403);
     if (session.role !== 'supervisor') {
       if (b.team !== session.team) bad('لا يمكن حذف ورقة فريق آخر', 403);
@@ -393,7 +434,7 @@ function handle(method, url, body, session, ip) {
       return { ok: true, requested: true };
     }
     log(`${b.deleteRequest ? 'قبول طلب حذف الورقة' : 'حذف الورقة'} ${paperText(b)}`);
-    db.ballots = db.ballots.filter((x) => x !== b);
+    E.ballots = E.ballots.filter((x) => x !== b);
     save();
     return { ok: true };
   }
@@ -401,7 +442,7 @@ function handle(method, url, body, session, ip) {
   // The supervisor rejects a team's request to delete a paper.
   if (method === 'PATCH' && seg[0] === 'ballots' && id) {
     sup();
-    const b = db.ballots.find((x) => x.id === id) || bad('الورقة غير موجودة', 404);
+    const b = E.ballots.find((x) => x.id === id) || bad('الورقة غير موجودة', 404);
     if (round(b.roundId).archived) bad('هذه الورقة في الأرشيف ولا يمكن تغييرها', 403);
     if (!b.deleteRequest) bad('لا يوجد طلب حذف لهذه الورقة');
     delete b.deleteRequest;
@@ -414,37 +455,40 @@ function handle(method, url, body, session, ip) {
   // ----- supervisor only -----
   if (route === 'GET /history') {
     sup();
-    return db.log.slice().reverse();
+    // This election's changes and the app-wide events (supervisor logins and code).
+    return db.log.filter((e) => !e.election || e.election === EK).reverse();
   }
 
   if (route === 'GET /admin/state') {
     sup();
     const isShort = shortChecker();
     const used = new Set();
-    for (const b of db.ballots) [...b.choices, ...(b.dropped || [])].forEach((c) => used.add(c));
-    for (const r of db.rounds) r.candidates.forEach((c) => used.add(c));
+    for (const b of E.ballots) [...b.choices, ...(b.dropped || [])].forEach((c) => used.add(c));
+    for (const r of E.rounds) r.candidates.forEach((c) => used.add(c));
     // Counts on screen are for the rounds in progress; the archive keeps its own.
     const archived = archivedIds();
-    const live = db.ballots.filter((b) => !archived.has(b.roundId));
+    const live = E.ballots.filter((b) => !archived.has(b.roundId));
     const inRounds = new Set();
     for (const b of live) [...b.choices, ...(b.dropped || [])].forEach((c) => inRounds.add(c));
-    for (const r of db.rounds) if (!r.archived) r.candidates.forEach((c) => inRounds.add(c));
+    for (const r of E.rounds) if (!r.archived) r.candidates.forEach((c) => inRounds.add(c));
     return {
+      election: EK,
+      electionTitle: ELECTIONS[EK],
       settings: {
-        expected: db.settings.expected, present: db.settings.present,
-        absolute: majority(db.settings.expected), presentMajority: majority(db.settings.present),
+        expected: E.settings.expected, present: E.settings.present,
+        absolute: majority(E.settings.expected), presentMajority: majority(E.settings.present),
       },
-      people: db.people.map((p) => ({ ...p, used: used.has(p.id), inRounds: inRounds.has(p.id), papers: live.filter((b) => b.choices.includes(p.id)).length })),
-      teams: db.teams.map((t) => {
+      people: E.people.map((p) => ({ ...p, used: used.has(p.id), inRounds: inRounds.has(p.id), papers: live.filter((b) => b.choices.includes(p.id)).length })),
+      teams: E.teams.map((t) => {
         const mine = live.filter((b) => b.team === t.name);
         const cancelled = mine.filter((b) => b.cancelled || isShort(b)).length;
-        return { ...t, ballots: mine.length - cancelled, cancelled, hasPapers: db.ballots.some((b) => b.team === t.name), inUse: teamInUse(t.name) };
+        return { ...t, ballots: mine.length - cancelled, cancelled, hasPapers: E.ballots.some((b) => b.team === t.name), inUse: teamInUse(t.name) };
       }),
       deleteRequests: live.filter((b) => b.deleteRequest)
-        .map((b) => ({ ...b, roundTitle: db.rounds.find((r) => r.id === b.roundId)?.title || '؟' })),
-      rounds: db.rounds.map((r) => {
+        .map((b) => ({ ...b, roundTitle: E.rounds.find((r) => r.id === b.roundId)?.title || '؟' })),
+      rounds: E.rounds.map((r) => {
         const perTeam = {};
-        for (const b of db.ballots) {
+        for (const b of E.ballots) {
           if (b.roundId !== r.id) continue;
           const t = perTeam[b.team] || (perTeam[b.team] = { valid: 0, cancelled: 0 });
           t[b.cancelled || isShort(b) ? 'cancelled' : 'valid']++;
@@ -456,16 +500,16 @@ function handle(method, url, body, session, ip) {
 
   if (route === 'PUT /settings') {
     sup();
-    const old = { expected: db.settings.expected, present: db.settings.present };
-    if (body.expected !== undefined) db.settings.expected = intIn(body.expected, 1, 100000, 'العدد المقرر');
-    if (body.present !== undefined) db.settings.present = intIn(body.present, 0, 100000, 'عدد الحاضرين');
+    const old = { expected: E.settings.expected, present: E.settings.present };
+    if (body.expected !== undefined) E.settings.expected = intIn(body.expected, 1, 100000, 'العدد المقرر');
+    if (body.present !== undefined) E.settings.present = intIn(body.present, 0, 100000, 'عدد الحاضرين');
     if (body.supervisorCode) {
       if (String(body.supervisorCode).length < 4) bad('رمز المشرف قصير جدا');
       db.settings.supHash = hash(body.supervisorCode, db.settings.supSalt);
-      log('تغيير رمز المشرف');
+      record(session.team, 'تغيير رمز المشرف');
     }
-    if (db.settings.expected !== old.expected) log(`العدد المقرر حضورهم: ${old.expected} ← ${db.settings.expected}`);
-    if (db.settings.present !== old.present) log(`عدد الحاضرين: ${old.present} ← ${db.settings.present}`);
+    if (E.settings.expected !== old.expected) log(`العدد المقرر حضورهم: ${old.expected} ← ${E.settings.expected}`);
+    if (E.settings.present !== old.present) log(`عدد الحاضرين: ${old.present} ← ${E.settings.present}`);
     save();
     return { ok: true };
   }
@@ -480,7 +524,7 @@ function handle(method, url, body, session, ip) {
 
   if (seg[0] === 'teams' && id) {
     sup();
-    const team = db.teams.find((t) => t.id === id) || bad('الفريق غير موجود', 404);
+    const team = E.teams.find((t) => t.id === id) || bad('الفريق غير موجود', 404);
     if (method === 'POST' && seg[2] === 'code') {
       // The old code stops working and whoever used it is logged out.
       team.code = newCode();
@@ -490,8 +534,8 @@ function handle(method, url, body, session, ip) {
       return team;
     }
     if (method === 'DELETE') {
-      if (db.ballots.some((b) => b.team === team.name)) bad('لا يمكن حذف فريق أدخل أوراقا');
-      db.teams = db.teams.filter((t) => t !== team);
+      if (E.ballots.some((b) => b.team === team.name)) bad('لا يمكن حذف فريق أدخل أوراقا');
+      E.teams = E.teams.filter((t) => t !== team);
       endTeamSessions(team.name);
       log(`حذف ${team.name}`);
       save();
@@ -502,14 +546,14 @@ function handle(method, url, body, session, ip) {
   if (route === 'POST /people/import') {
     sup();
     const names = pastedNames(body.text);
-    const before = db.people.length;
-    const outsiders = db.people.filter((p) => !p.isMember);
+    const before = E.people.length;
+    const outsiders = E.people.filter((p) => !p.isMember);
     names.forEach((n) => addPerson(n, true));
     const promoted = outsiders.filter((p) => p.isMember).map((p) => p.name);
-    log(`إدخال لائحة الأعضاء: ${db.people.length - before} اسما جديدا من أصل ${names.length}`
+    log(`إدخال لائحة الأعضاء: ${E.people.length - before} اسما جديدا من أصل ${names.length}`
       + (promoted.length ? ` · أصبحوا أعضاء: ${promoted.join(' ، ')}` : ''));
     save();
-    return { added: db.people.length - before, total: names.length };
+    return { added: E.people.length - before, total: names.length };
   }
 
   // Registered people who cannot be voted for. The expected and present counts are
@@ -522,7 +566,7 @@ function handle(method, url, body, session, ip) {
     const marked = [];
     const refused = [];
     for (const n of names) {
-      const prev = db.people.find((x) => norm(x.name) === norm(n));
+      const prev = E.people.find((x) => norm(x.name) === norm(n));
       if (prev && personUsed(prev.id, true)) {
         if (!refused.includes(prev.name)) refused.push(prev.name);
         continue;
@@ -542,13 +586,13 @@ function handle(method, url, body, session, ip) {
     const to = person(Number(body.to)) || bad('الاسم غير موجود', 404);
     if (from === to) bad('لا يمكن دمج الاسم في نفسه');
     if (from.noVote && !to.noVote) bad(`«${from.name}» لا يمكن التصويت عليه: ادمج الاسم الآخر فيه`);
-    if (to.noVote && db.rounds.some((r) => !r.archived && r.candidates.includes(from.id))) bad(`«${from.name}» مرشح في جولة، و«${to.name}» لا يمكن التصويت عليه`);
+    if (to.noVote && E.rounds.some((r) => !r.archived && r.candidates.includes(from.id))) bad(`«${from.name}» مرشح في جولة، و«${to.name}» لا يمكن التصويت عليه`);
     const swap = (ids) => ids.map((c) => (c === from.id ? to.id : c));
-    for (const r of db.rounds) r.candidates = [...new Set(swap(r.candidates))];
+    for (const r of E.rounds) r.candidates = [...new Set(swap(r.candidates))];
     // A paper that had both spellings now has the same name twice: the duplicate
     // rule applies, and a paper left under the minimum becomes a cancelled paper.
     const cancelled = {};
-    for (const b of db.ballots) {
+    for (const b of E.ballots) {
       if (b.cancelled) continue;
       // A name already removed as a duplicate stays removed, even if its other
       // spelling was written once: that person is now on the paper three times.
@@ -563,7 +607,7 @@ function handle(method, url, body, session, ip) {
         b.ignored = (b.ignored || 0) + 1;
       }
       if (!b.dropped.length) delete b.dropped;
-      const r = db.rounds.find((x) => x.id === b.roundId);
+      const r = E.rounds.find((x) => x.id === b.roundId);
       if (r && b.choices.length < r.min) {
         cancelled[r.title] = (cancelled[r.title] || 0) + 1;
         Object.assign(b, { choices: [], cancelled: true, cancelledByMerge: true });
@@ -573,7 +617,7 @@ function handle(method, url, body, session, ip) {
     }
     const lost = Object.values(cancelled).reduce((a, n) => a + n, 0);
     log(`دمج «${from.name}» في «${to.name}»` + (lost ? ` · أوراق أصبحت ملغاة: ${lost}` : ''));
-    db.people = db.people.filter((p) => p !== from);
+    E.people = E.people.filter((p) => p !== from);
     save();
     return { ok: true, cancelled };
   }
@@ -599,7 +643,7 @@ function handle(method, url, body, session, ip) {
       }
       if (body.name !== undefined) {
         const name = String(body.name).replace(/\s+/g, ' ').trim() || bad('الاسم فارغ');
-        if (db.people.some((x) => x !== p && norm(x.name) === norm(name))) bad('هذا الاسم موجود مسبقا');
+        if (E.people.some((x) => x !== p && norm(x.name) === norm(name))) bad('هذا الاسم موجود مسبقا');
         const oldName = p.name;
         p.name = name.slice(0, 80);
         if (p.name !== oldName) changes.push(`تصحيح الاسم: ${oldName} ← ${p.name}`);
@@ -610,7 +654,7 @@ function handle(method, url, body, session, ip) {
     }
     if (method === 'DELETE') {
       if (personUsed(p.id)) bad('لا يمكن حذف اسم ورد في أوراق التصويت أو في لائحة مرشحين');
-      db.people = db.people.filter((x) => x !== p);
+      E.people = E.people.filter((x) => x !== p);
       log(`حذف الاسم: ${p.name}`);
       save();
       return { ok: true };
@@ -620,8 +664,8 @@ function handle(method, url, body, session, ip) {
   if (route === 'POST /rounds') {
     sup();
     const r = roundInput(body);
-    Object.assign(r, { id: ++db.seq.r, status: 'draft', published: false, void: 0 });
-    db.rounds.push(r);
+    Object.assign(r, { id: ++E.seq.r, status: 'draft', published: false, void: 0 });
+    E.rounds.push(r);
     log(`إنشاء الجولة: ${r.title}`);
     save();
     return r;
@@ -632,11 +676,11 @@ function handle(method, url, body, session, ip) {
     const r = round(id);
     if (method === 'GET' && seg[2] === 'ballots') {
       const isShort = shortChecker();
-      return db.ballots.filter((b) => b.roundId === r.id).map((b) => (isShort(b) ? { ...b, short: true } : b));
+      return E.ballots.filter((b) => b.roundId === r.id).map((b) => (isShort(b) ? { ...b, short: true } : b));
     }
     if (method === 'POST' && seg[2] === 'restore') {
       if (!r.archived) bad('هذه الجولة ليست في الأرشيف');
-      const written = db.ballots.filter((b) => b.roundId === r.id).flatMap((b) => [...b.choices, ...(b.dropped || [])]);
+      const written = E.ballots.filter((b) => b.roundId === r.id).flatMap((b) => [...b.choices, ...(b.dropped || [])]);
       const blocked = [...new Set([...r.candidates, ...written])].map(person).filter((p) => p?.noVote);
       if (blocked.length) bad(`لا يمكن استرجاع الجولة: لا يمكن التصويت على ${blocked.map((p) => p.name).join(' ، ')}`);
       delete r.archived;
@@ -649,7 +693,7 @@ function handle(method, url, body, session, ip) {
     if (method === 'POST' && seg[2] === 'archive') {
       if (r.status === 'open') { r.frozen = countsNow(); r.status = 'closed'; }
       r.published = false;
-      const papers = db.ballots.filter((b) => b.roundId === r.id).length;
+      const papers = E.ballots.filter((b) => b.roundId === r.id).length;
       r.archived = { at: Date.now(), by: session.team, papers, results: resultsFor(r) };
       log(`أرشفة الجولة: ${r.title} مع ${papers} ورقة`);
       save();
@@ -661,7 +705,7 @@ function handle(method, url, body, session, ip) {
         if (!['draft', 'open', 'closed'].includes(body.status)) bad('حالة غير صالحة');
         // One round at a time, so a team cannot enter a paper in the wrong round.
         if (body.status === 'open' && r.status !== 'open') {
-          const other = db.rounds.find((x) => x !== r && x.status === 'open');
+          const other = E.rounds.find((x) => x !== r && x.status === 'open');
           if (other) bad(`أغلق أولا الجولة المفتوحة: «${other.title}»`);
         }
         const wasStatus = r.status;
@@ -686,7 +730,7 @@ function handle(method, url, body, session, ip) {
         if (r.void !== was) changes.push(`الأوراق الملغاة في «${r.title}»: ${was} ← ${r.void}`);
       }
       if (body.config) {
-        if (db.ballots.some((b) => b.roundId === r.id)) bad('لا يمكن تعديل جولة تم إدخال أوراقها');
+        if (E.ballots.some((b) => b.roundId === r.id)) bad('لا يمكن تعديل جولة تم إدخال أوراقها');
         roundInput(body.config, r);
         changes.push(`تعديل الجولة: ${r.title}`);
       }
@@ -735,7 +779,7 @@ function onRequest(req, res) {
       const token = req.headers['x-token'];
       const session = Object.hasOwn(db.sessions, token) ? db.sessions[token] : null;
       const ip = String(req.socket.remoteAddress || 'unknown').replace(/^::ffff:/, '');
-      out = handle(req.method, req.url.split('?')[0], body || {}, session, ip);
+      out = handle(req.method, req.url.split('?')[0], body || {}, session, ip, req.headers['x-election']);
     } catch (e) {
       status = e.status || (e instanceof SyntaxError ? 400 : 500);
       if (status === 500) console.error(e);

@@ -114,3 +114,10 @@ dialog::backdrop { background: rgba(0,0,0,.4); }
   .card { border: 0; padding: 0; break-inside: avoid; }
   .scroll { max-height: none; overflow: visible; }
 }
+/* Choice between the two elections on the supervisor page. */
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+a.choice { display: block; color: var(--ink); text-decoration: none; border: 2px solid var(--line); }
+a.choice:hover, a.choice:focus-visible { border-color: var(--brand); background: var(--ok-bg); }
+a.choice h2 { color: var(--brand); }
+a.choice ul { margin: 0; padding-inline-start: 20px; }
+.election-title { font-size: 1.3rem; margin: 8px 0 12px; color: var(--brand); }

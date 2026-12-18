@@ -184,3 +184,36 @@ test('F27 president candidates come from the latest nomination, run-off from the
   assert.equal(allowedCandidates([], 'president'), null, 'no nomination yet: free');
   assert.equal(allowedCandidates([pres], 'runoff', 2), null, 'a round is not its own source');
 });
+
+// ---------- the two elections ----------
+const TEMPLATES = vm.runInContext('ELECTION_TEMPLATES', ctx);
+const pick = (t) => [t.min, t.max, t.seats, t.threshold];
+
+test('F28 regional election rounds keep their rules', () => {
+  const t = TEMPLATES.regional;
+  assert.deepEqual(pick(t.president), [1, 1, 1, 'absolute']);
+  assert.deepEqual(pick(t.runoff), [1, 1, 1, 'present']);
+  assert.deepEqual(pick(t.bureau), [1, 5, 5, 'absolute']);
+  assert.deepEqual(pick(t.bureau2), [1, 1, 1, 'present']);
+});
+
+test('F29 branch election: head by majority of those present then relative majority, bureau of four', () => {
+  const t = TEMPLATES.branch;
+  assert.deepEqual(pick(t.nomination), [3, 5, 5, 'none']);
+  assert.deepEqual(pick(t.president), [1, 1, 1, 'present']);
+  assert.deepEqual(pick(t.runoff), [1, 1, 1, 'none']);
+  assert.deepEqual(pick(t.bureau), [1, 4, 4, 'present']);
+  assert.deepEqual(pick(t.bureau2), [1, 1, 1, 'present']);
+});
+
+test('F30 branch head vote without a winner proposes the run-off; a run-off draw is reported', () => {
+  const branchSettings = { expected: 0, present: 40 };
+  const head = { kind: 'president', mode: 'list', candidates: [1, 2, 3], seats: 1, threshold: 'present' };
+  const results = computeResults(head, ballots({ 1: 18, 2: 15, 3: 7 }), people, branchSettings);
+  const n = nextRound({ ...head, results });
+  assert.equal(n.kind, 'runoff');
+  assert.deepEqual(Array.from(n.candidates), [1, 2]);
+  const runoff = { kind: 'runoff', mode: 'list', candidates: [1, 2], seats: 1, threshold: 'none' };
+  const draw = computeResults(runoff, ballots({ 1: 20, 2: 20 }), people, branchSettings);
+  assert.match(texts({ ...runoff, results: draw }), /تعادل/);
+});
